@@ -47,14 +47,40 @@ supabase functions deploy invite-member --no-verify-jwt
 
 1. GitHub で空のリポジトリを作成します。既存のプロジェクトと混ざらないよう、このディレクトリの内容をリポジトリのルートに置きます。リポジトリに `.github/workflows/pages.yml` と `package-lock.json` を含めます。
 2. リポジトリの Settings → Pages → Build and deployment の Source に **GitHub Actions** を選択します。
-3. Settings → Secrets and variables → Actions → Variables に `VITE_SUPABASE_URL` と `VITE_SUPABASE_PUBLISHABLE_KEY` を登録します。
+3. 非公開モードでは Settings → Secrets and variables → Actions → Variables に `VITE_SUPABASE_URL` と `VITE_SUPABASE_PUBLISHABLE_KEY` を登録します。公開モードでは両方とも未設定にします。
 4. `main` に push し、Actions の Deploy AV controller が成功したことを確認します。表示された Pages URL でログインと招待リンクを確認します。Vite の相対 base を使用し、操作画面は単一 URL です。投影用ウィンドウは操作画面が同一オリジンの空ウィンドウに直接構築します。
+
+共有モードで公開したサイトでも、URLの末尾に `?demo=1` を付けると合成音と仮の進行で操作を確認できます。
+
+## 音源の配信と進行設定
+
+- **公開モード（方式A）**では、公開許諾済みのファイルを `public/media/` に置き、[公開素材一覧](public/av-library.json) に登録します。空の一覧では仮の進行と合成音で動作確認できます。
+- **非公開モード（方式B）**では、既存の Supabase Auth、非公開 `av-media` バケット、共有ライブラリを使用します。既存環境に開始時刻を追加するには [時刻マイグレーション](supabase/migrations/202612040001_schedule_time.sql) を適用します。新規環境では既存分を含め全マイグレーションを順に適用します。
+- 「共有設定」の進行項目に名称、任意の開始時刻、並び順を設定し、各素材の「編集」で同じカテゴリに割り当てます。ひとつの項目に複数の音声・画像・動画を登録できます。
+
+公開素材一覧の記入例です。以下は仮データです。
+
+```json
+{
+  "categories": [
+    {"id":"opening","name":"オープニング","scheduled_time":"18:30","sort_order":10,"color":"#72d6bc"}
+  ],
+  "media": [
+    {"id":"chime","title":"開会チャイム","media_type":"effect","category_id":"opening","storage_path":"media/chime.wav"},
+    {"id":"opening-bgm","title":"開会BGM","media_type":"bgm","category_id":"opening","storage_path":"media/opening.mp3","loop_enabled":true}
+  ]
+}
+```
 
 ## 構成と運用
 
+- ページを開くと音声の事前読み込みが始まります。最初に「音声を有効化」を押し、音声カードの準備状態を確認します。短い効果音・登場曲はデコード済みバッファを使い回し、BGMは同一の音声要素を再利用します。
+- 本番前は「事前読み込み・本番モード開始」で全素材の取得と検証を行います。素材一覧が固定され、BGMや映像を含むローカルコピーを使って操作できます。通常モードではブラウザのバッファと回線状況に応じてBGMの追加レンジ取得が発生する場合があります。
+- 効果音の100 msは目標値です。実際の出音までの時間は、本番PC・OS・音声出力機器を通した計測が必要です。
+
 - 音響は Web Audio の独立したゲインバスから単一のマスター・コンプレッサーへ送ります。投影する HTMLVideoElement をそのままミキサーに接続します。操作画面の投影モニターは同じ要素のフレームを Canvas へ描画します。
 - 共有ライブラリの更新は Realtime と定期取得で反映します。本番セットには全素材のローカルコピーと設定を固定します。
-- メディアは「メディア登録」で追加します。動画と画像のサムネイルは取り込み時に生成します。編集画面ではメタデータを更新できます。素材差替え時は新しいファイルを新規登録してください。
+- メディアは「メディア登録」で追加します。動画と画像のサムネイルは取り込み時に生成します。編集画面ではメタデータを更新できます。同じ進行項目・並び順を維持した差し替えは、編集画面から同じ種別のファイルを選びます。
 - 録画や楽曲が第三者の権利対象の場合は、共有・上演の許諾を確認済みの素材を使用してください。
 
 [操作マニュアル](docs/操作マニュアル.md) · [本番チェックリスト](docs/本番チェックリスト.md) · [テスト結果](docs/テスト結果.md) · [制約事項](docs/制約事項.md)

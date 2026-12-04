@@ -7,6 +7,7 @@ const admin='00000000-0000-4000-8000-000000000001'
 const editor='00000000-0000-4000-8000-000000000002'
 const viewer='00000000-0000-4000-8000-000000000003'
 const item='00000000-0000-4000-8000-000000000004'
+const second='00000000-0000-4000-8000-000000000005'
 const dir=editor+'/'+item
 try {
   await db.exec(`
@@ -32,6 +33,8 @@ try {
   `)
   const assume=(role,id='')=>db.exec(`reset role; set test.uid='${id}'; set role ${role}`)
   const count=async table=>Number((await db.query('select count(*) from '+table)).rows[0].count)
+  await db.exec(await readFile(new URL('../supabase/migrations/202611270004_reorder_media.sql',import.meta.url),'utf8'))
+  await db.exec(await readFile(new URL('../supabase/migrations/202612040001_schedule_time.sql',import.meta.url),'utf8'))
   await assume('anon')
   await assert.rejects(db.query('select * from public.media'))
   assert.equal(await count('storage.objects'),0)
@@ -40,6 +43,12 @@ try {
   await assert.rejects(db.query("select public.manage_member($1,'viewer')",[admin]))
   assert.equal((await db.query('delete from storage.objects returning name')).rows.length,0)
   await db.exec("update public.media set title='Desk bell'")
+  await db.query("insert into public.media(id,title,media_type,storage_path,file_name,mime_type,file_size,checksum,sort_order) values ($1,'Video','video',$2,'Video.mp4','video/mp4',1024,repeat('b',64),1)",[second,editor+'/'+second+'/original.mp4'])
+  await assert.rejects(db.query('select public.reorder_media($1::uuid[],$2::uuid[])',[[item,second],[item,item]]),{code:'22023'})
+  await db.query('select public.reorder_media($1::uuid[],$2::uuid[])',[[item,second],[second,item]])
+  assert.deepEqual((await db.query('select id from public.media order by sort_order')).rows.map(x=>x.id),[second,item])
+  await assert.rejects(db.query('select public.reorder_media($1::uuid[],$2::uuid[])',[[item,second],[second,item]]),{code:'40001'})
+  await db.query('delete from public.media where id=$1',[second])
   await assume('authenticated',viewer)
   assert.equal(await count('public.media'),1)
   assert.equal(await count('storage.objects'),1)

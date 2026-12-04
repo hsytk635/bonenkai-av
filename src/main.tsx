@@ -2,8 +2,8 @@ import { createRoot } from 'react-dom/client'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Administration, Editor, Reorder, removeMedia, roles } from './admin'
-import { Assets, db, inviteSetup, loadLibrary, probe, profile, signed, sharedLinkCode, openSharedSession, forgetSharedLink } from './data'
-import { makeDemo } from './demo'
+import { Assets, db, inviteSetup, loadLibrary, loadPublicLibrary, probe, profile, signed, sharedLinkCode, openSharedSession, forgetSharedLink } from './data'
+import { demoCategories, makeDemo } from './demo'
 import { Mixer } from './mixer'
 import { Output } from './output'
 import { defaults, isVisual, kinds, labels, message, theme, time, type Kind, type Media, type Profile } from './model'
@@ -73,19 +73,30 @@ function Gate() {
     void profile(userId).then(p=>{if(active){setMember(p);setError(p?'':'このアカウントに共有ライブラリの権限がありません')}}).catch(e=>{if(active)setError(message(e))})
     return ()=>{active=false}
   },[userId])
-  if (!db) return <Board actor={demoUser} demo/>
+  if (!db) return <PublicBoard/>
   if (loading) return <p className="loading">認証を確認しています…</p>
   if (link) return <main className="login"><div className="panel login-card"><h1>忘年会 AVコントローラー</h1><p role={linkStatus?'alert':'status'}>{linkStatus || '共有ライブラリに接続しています…'}</p></div></main>
   if (!session || setup) return <SignIn session={session} passwordSetup={setup && !!session} onDone={()=>setSetup(false)}/>
   if (!member || member.user_id!==userId) return <main className="login"><div className="panel login-card"><p>{error || 'メンバー権限を確認しています…'}</p><button onClick={()=>void (forgetSharedLink(),db!.auth.signOut({scope:'local'}))}>ログアウト</button></div></main>
   return <Board key={member.user_id} actor={member} onSignOut={async()=>{forgetSharedLink();return db!.auth.signOut({scope:'local'})}}/>
 }
+function PublicBoard() {
+  const [catalog,setCatalog]=useState<Library|null>(null)
+  const [error,setError]=useState('')
+  useEffect(()=>{
+    void loadPublicLibrary().then(setCatalog).catch(e=>setError(message(e)))
+  },[])
+  if (error) return <p className="alert" role="alert">{error}</p>
+  if (!catalog) return <p className="loading">公開素材一覧を読み込み中…</p>
+  return <Board actor={catalog.media.length?{...demoUser,display_name:'公開素材'}:demoUser}
+    demo={!catalog.media.length} publicCatalog={catalog}/>
+}
 function Thumbnail({media,local}:{media:Media;local:Map<string,string>}) {
   const [src,setSrc]=useState('')
   useEffect(()=>{
     let active=true
     setSrc(local.get(media.storage_path)??'')
-    if(media.thumbnail_path) void signed(media.thumbnail_path).then(url=>{if(active)setSrc(url)}).catch(()=>{})
+    if(db && media.thumbnail_path) void signed(media.thumbnail_path).then(url=>{if(active)setSrc(url)}).catch(()=>{})
     return ()=>{active=false}
   },[media.thumbnail_path,media.storage_path,local])
   return src ? <img className="thumb" src={src} alt="" loading="lazy"/> : <div className="placeholder" aria-hidden>{media.media_type==='video'?'▶':media.media_type==='image'?'▧':media.media_type==='effect'?'✦':'♪'}</div>
@@ -151,9 +162,9 @@ function PlaybackTimeline({label,kind,position,duration,paused,seek,toggle}:{
     </span>
   </div>
 }
-function Board({actor,demo=false,onSignOut}:{actor:Profile;demo?:boolean;onSignOut?:()=>Promise<unknown>}) {
+function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:boolean;publicCatalog?:Library;onSignOut?:()=>Promise<unknown>}) {
   const assets=useMemo(()=>new Assets(),[])
-  const [library,setLibrary]=useState<Library>(()=>demo?{...empty,media:makeDemo(assets.local)}:empty)
+  const [library,setLibrary]=useState<Library>(()=>demo?{...empty,categories:demoCategories,media:makeDemo(assets.local)}:publicCatalog ?? empty)
   const [frozen,setFrozen]=useState<Library|null>(null)
   const shown=frozen ?? library
   const [levels,setLevels]=useState(levelsDefault)
@@ -161,6 +172,8 @@ function Board({actor,demo=false,onSignOut}:{actor:Profile;demo?:boolean;onSignO
   const [online,setOnline]=useState(navigator.onLine)
   const [status,setStatus]=useState('')
   const [error,setError]=useState('')
+  const [readiness,setReadiness]=useState<Record<string,'読み込み中'|'準備完了'|'読み込み失敗'>>({})
+  const [retry,setRetry]=useState(0)
   const [ready,setReady]=useState(false)
   const [prepare,setPrepare]=useState(false)
   const [tab,setTab]=useState<Kind|'all'>('all')
@@ -175,13 +188,13 @@ function Board({actor,demo=false,onSignOut}:{actor:Profile;demo?:boolean;onSignO
   const engine=useRef<{mixer:Mixer;output:Output}|null>(null)
   const latest=useRef(shown)
   latest.current=shown
-  const canEdit=!demo && actor.role!=='viewer' && !frozen && !prepare
+  const canEdit=!!db && !demo && actor.role!=='viewer' && !frozen && !prepare
   const refresh=useCallback(async()=>{
-    if(demo)return
+    if(!db || demo)return
     try {setLibrary(await loadLibrary())} catch(e){setError(message(e))}
   },[demo])
   useEffect(()=>{
-    if(demo)return
+    if(!db || demo)return
     void refresh()
     const interval=window.setInterval(()=>{if(navigator.onLine)void refresh()},12000)
     const channel=db!.channel('av-library').on('postgres_changes',{event:'*',schema:'public'},()=>void refresh()).subscribe()
@@ -198,7 +211,7 @@ function Board({actor,demo=false,onSignOut}:{actor:Profile;demo?:boolean;onSignO
     window.addEventListener('pagehide',unload)
     return ()=>{
       clearInterval(timer);window.removeEventListener('online',net);window.removeEventListener('offline',net);window.removeEventListener('pagehide',unload)
-      engine.current?.output.close();void engine.current?.mixer.ctx.close();void assets.clear()
+      engine.current?.output.close();engine.current?.mixer.clearBuffers();void engine.current?.mixer.ctx.close();void assets.clear()
       for (const url of assets.local.values())URL.revokeObjectURL(url)
     }
   },[assets])
@@ -207,13 +220,49 @@ function Board({actor,demo=false,onSignOut}:{actor:Profile;demo?:boolean;onSignO
   useEffect(()=>{mixer?.settings({...shown.settings,duck:duck ?? shown.settings.duck})},[mixer,shown.settings,duck])
   function getEngine() {
     if(!engine.current) {
-      const mixer=new Mixer()
+      const mixer=new Mixer(setError)
       mixer.levels(levels);mixer.settings({...shown.settings,duck:duck ?? shown.settings.duck})
       const output=new Output(mixer,m=>assets.resolve(m),()=>latest.current.media.find(m=>m.id===latest.current.settings.standby),()=>setClock(v=>v+1))
       engine.current={mixer,output}
     }
     return engine.current
   }
+  const audioPaths=JSON.stringify(shown.media.filter(m=>!isVisual(m)).map(m=>[m.storage_path,m.media_type].join(':')).sort())
+  useEffect(()=>{
+    if (frozen || prepare) return
+    let cancelled=false
+    const tracks=latest.current.media.filter(m=>!isVisual(m))
+    if (!tracks.length) {setReadiness({});return}
+    const {mixer}=getEngine()
+    const set=(path:string,state:typeof readiness[string])=>{
+      if(!cancelled)setReadiness(values=>({...values,[path]:state}))
+    }
+    setReadiness(Object.fromEntries(tracks.map(m=>[m.storage_path,'読み込み中'])))
+    mixer.retainAudio(new Set(tracks.map(m=>m.storage_path)))
+    async function warm() {
+      const bgm=tracks.find(m=>m.media_type==='bgm')
+      const short=tracks.filter(m=>m.media_type!=='bgm')
+      const preload=async(m:Media)=>{
+        try {
+          if (m.media_type==='bgm') await mixer.prepareBgm(m,()=>assets.resolve(m))
+          else await mixer.preload(m,()=>assets.resolve(m))
+          set(m.storage_path,'準備完了')
+        } catch {set(m.storage_path,'読み込み失敗')}
+      }
+      const first=bgm ? preload(bgm) : Promise.resolve()
+      for(const m of short) {
+        if(cancelled)break
+        await preload(m)
+      }
+      await first
+      for(const m of tracks) {
+        if (cancelled) break
+        if (m.media_type==='bgm' && m!==bgm) await preload(m)
+      }
+    }
+    void warm()
+    return ()=>{cancelled=true}
+  },[assets,audioPaths,retry,frozen,prepare])
   async function run(action:()=>unknown) {
     setError('')
     try {await action()} catch(e){setError(message(e))}
@@ -226,7 +275,15 @@ function Board({actor,demo=false,onSignOut}:{actor:Profile;demo?:boolean;onSignO
     void run(async()=>{
       const {mixer,output}=getEngine()
       if(isVisual(media)) {void mixer.ctx.resume().catch(e=>setError(message(e)));await output.play(media)}
-      else await mixer.play(media,()=>assets.resolve(media))
+      else {
+        try {
+          await mixer.play(media,()=>assets.resolve(media),!!frozen)
+          setReadiness(values=>({...values,[media.storage_path]:'準備完了'}))
+        } catch (e) {
+          setReadiness(values=>({...values,[media.storage_path]:'読み込み失敗'}))
+          throw new Error(media.title+' の再生に失敗しました。'+message(e))
+        }
+      }
     })
   }
   async function stage() {
@@ -235,14 +292,18 @@ function Board({actor,demo=false,onSignOut}:{actor:Profile;demo?:boolean;onSignO
     if(!shown.media.length)throw new Error('ライブラリに素材を登録してください')
     setPrepare(true);setReady(false);setStatus('事前読み込みを開始…')
     try {
-      await assets.prepare(shown.media,(m,u)=>m.media_type==='effect' && (m.duration??Infinity)<=20?mixer.preload(m,u):probe(u,m.media_type),
+      await assets.prepare(shown.media,(m,u)=>{
+        if (isVisual(m)) return probe(u,m.media_type)
+        if (m.media_type==='bgm') return mixer.prepareBgm(m,()=>Promise.resolve(u),true)
+        return mixer.preload(m,()=>Promise.resolve(u))
+      },
         (n,total)=>setStatus('事前読み込み '+n+' / '+total))
       setReady(true);setFrozen(shown);setStatus('本番モード · '+shown.media.length+' 件を準備済み')
-    } catch (e) {setStatus('事前読み込みに失敗');throw e}
+    } catch (e) {mixer.clearStaged();setStatus('事前読み込みに失敗');throw e}
     finally {setPrepare(false)}
   }
   async function endShow() {
-    mixer?.stop(0);output?.clear(true);mixer?.clearBuffers()
+    mixer?.stop(0);output?.clear(true);mixer?.clearStaged()
     await assets.clear();setReady(false);setFrozen(null);setStatus('')
     void refresh()
   }
@@ -258,27 +319,34 @@ function Board({actor,demo=false,onSignOut}:{actor:Profile;demo?:boolean;onSignO
   return <main className="console" data-tick={clock%2}>
     <header className="top"><div><span className="eyebrow">広島東支部 南③地区会　/　2026.12.17</span><h1>忘年会 AVコントローラー</h1></div>
       <div className="header-actions"><span className="user">{actor.display_name} · {roles[actor.role]}</span>{canEdit && <button onClick={()=>setAdmin(true)}>共有設定</button>}{onSignOut && <button disabled={!!frozen || prepare} onClick={()=>void run(onSignOut)}>ログアウト</button>}</div></header>
-    {demo && <p className="demo">動作確認モード · 共有機能は Supabase 設定後に利用できます</p>}
+    {demo && <p className="demo">動作確認モード · 進行・素材は仮データです。共有機能は Supabase 設定後に利用できます</p>}
     <div className="statusbar"><span className={audio?'ok':''}>● 音声 {audio?'有効':'未有効'}</span><span className={output?.connected?'ok':''}>● 映像 {signal}</span><span className={online?'ok':'warn'}>● {online?'オンライン':'オフライン'}</span><button onClick={()=>void run(activate)}>音声を有効化</button><button onClick={()=>void run(()=>getEngine().output.open())}>映像出力画面を開く</button></div>
     {(error || output?.error) && <div className="alert" role="alert">{error || output?.error}</div>}
     {mixer?.current && <section className="panel now-playing" aria-label="BGMプレーヤー">
       <strong>{mixer.current.title}</strong>
-      <PlaybackTimeline key={mixer.current.id} label="BGMの再生位置" kind="BGM" paused={mixer.isPaused} toggle={()=>{mixer.toggleBgm();setClock(v=>v+1)}} position={mixer.position} duration={mixer.duration} seek={seconds=>{mixer.seekBgm(seconds);setClock(v=>v+1)}}/>
+      <PlaybackTimeline key={mixer.current.id} label="BGMの再生位置" kind="BGM" paused={mixer.isPaused} toggle={()=>void run(async()=>{await mixer.toggleBgm();setClock(v=>v+1)})} position={mixer.position} duration={mixer.duration} seek={seconds=>{mixer.seekBgm(seconds);setClock(v=>v+1)}}/>
     </section>}
     <div className="workspace">
       <section className="library panel">
         {reorder ? <Reorder media={shown.media} kind={tab} renderCue={renderCue} done={async()=>{await refresh();setReorder(false)}} cancel={()=>{setReorder(false);void refresh()}}/> : <>
-        <div className="sectionHead"><h2>メディアライブラリ</h2>{canEdit && <div className="row">{rows.length>1 && <button onClick={()=>setReorder(true)}>並べ替えモード</button>}<button className="primary" onClick={()=>setEdit(null)}>＋ メディア登録</button></div>}</div>
+        <div className="sectionHead"><h2>進行スケジュール</h2>{canEdit && <div className="row">{rows.length>1 && <button onClick={()=>setReorder(true)}>並べ替えモード</button>}<button className="primary" onClick={()=>setEdit(null)}>＋ メディア登録</button></div>}</div>
         <nav className="tabs" aria-label="メディア種別">{(['all',...kinds] as const).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>setTab(k)}>{k==='all'?'すべて':labels[k]}</button>)}</nav>
-        <div className="cards">{rows.map(m=>{
+        {[...shown.categories.map(c=>({id:c.id,name:c.name,scheduledTime:c.scheduled_time})),{id:null,name:'未分類',scheduledTime:null}].map(group=>{
+          const cues=rows.filter(m=>(shown.categories.some(c=>c.id===m.category_id)?m.category_id:null)===group.id)
+          if(!cues.length && (tab!=='all' || group.id===null))return null
+          return <section className="schedule-step" key={group.id ?? 'uncategorized'}>
+          <h3>{group.scheduledTime && <time>{group.scheduledTime.slice(0,5)} </time>}{group.name}</h3>
+          {!cues.length && <p className="empty">登録素材なし</p>}
+          <div className="cards">{cues.map(m=>{
           const active=output?.media?.id===m.id || mixer?.current?.id===m.id || Array.from(mixer?.voices ?? []).some(v=>v.media.id===m.id)
           return <article className={'cue'+(active?' active':'')} key={m.id} style={{'--cue':m.color} as CSSProperties}>
-            <button className="cuePlay" aria-label={m.title+'を本番出力'} onClick={()=>play(m)}>{renderCue(m)}<span className="playIcon">{active?'●':'▶'}</span></button>
-            <div className="cueActions">{active && <span className="ok">{m.media_type==='bgm' && mixer?.isPaused?'一時停止':isVisual(m)?signal:'再生中'}</span>}
+            <button disabled={!isVisual(m) && !frozen && readiness[m.storage_path]==='読み込み中'} className="cuePlay" aria-label={m.title+'を本番出力'} onClick={()=>play(m)}>{renderCue(m)}<span className="playIcon">{active?'●':'▶'}</span></button>
+            <div className="cueActions">{!isVisual(m) && <span>{frozen?'準備完了':readiness[m.storage_path] ?? '未準備'}</span>}{active && <span className="ok">{m.media_type==='bgm' && mixer?.isPaused?'一時停止':isVisual(m)?signal:'再生中'}</span>}
               <button onClick={()=>void run(async()=>setPreview({media:m,url:await assets.resolve(m)}))}>確認</button>
               {canEdit && <><button onClick={()=>setEdit(m)}>編集</button><button onClick={()=>{if(confirm(m.title+' を共有ライブラリから削除しますか？'))void run(async()=>{try{await removeMedia(m)}finally{await refresh()}})}}>削除</button></>}
             </div></article>
-        })}</div>
+        })}</div></section>
+        })}
         {!rows.length && <p className="empty">表示できるメディアがありません。</p>}
         </>}
       </section>
@@ -295,6 +363,8 @@ function Board({actor,demo=false,onSignOut}:{actor:Profile;demo?:boolean;onSignO
           <label className="inline"><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/>必要な素材を確認</label>
           <label className="inline"><input type="checkbox" checked={backup} onChange={e=>setBackup(e.target.checked)}/>予備素材・機材を準備</label>
           <button className={frozen?'':'primary'} disabled={prepare} onClick={()=>void run(frozen?endShow:stage)}>{frozen?'本番モードを終了':prepare?'準備中…':'事前読み込み・本番モード開始'}</button>
+          {!frozen && <p role="status">音声準備 {shown.media.filter(m=>!isVisual(m) && readiness[m.storage_path]==='準備完了').length} / {shown.media.filter(m=>!isVisual(m)).length}</p>}
+          {!frozen && Object.values(readiness).includes('読み込み失敗') && <button onClick={()=>setRetry(n=>n+1)}>音声の読み込みを再試行</button>}
           {status && <p role="status">{status}</p>}
         </section>
       </aside>
@@ -304,9 +374,10 @@ function Board({actor,demo=false,onSignOut}:{actor:Profile;demo?:boolean;onSignO
       <div className="levels">{(Object.keys(levels) as (keyof typeof levels)[]).map(k=><label key={k}><span>{levelLabels[k]} <b>{levels[k]}%</b></span><input type="range" min={0} max={100} value={levels[k]} onChange={e=>setLevels({...levels,[k]:+e.target.value})}/></label>)}</div>
       <div className="row stops"><button onClick={()=>{mixer?.stop();output?.mute(output.media?.fade_out_ms ?? 500)}}>フェードアウト</button><button className="danger" onClick={()=>{mixer?.stop(0);output?.mute()}}>全音声停止</button><button className="danger" onClick={()=>output?.clear(false)}>映像停止</button><button className="danger solid" onClick={()=>{mixer?.stop(0);output?.clear(false)}}>全停止</button></div>
     </footer>
-    {canEdit && edit!==undefined && <Editor item={edit} actor={actor} categories={shown.categories} nextOrder={shown.media.reduce((top,m)=>Math.max(top,m.sort_order),0)+1} done={()=>{setEdit(undefined);void refresh()}} cancel={()=>setEdit(undefined)}/>}
+    {canEdit && edit!==undefined && <Editor item={edit} actor={actor} categories={shown.categories} nextOrder={shown.media.reduce((top,m)=>Math.max(top,m.sort_order),0)+1} done={warning=>{setEdit(undefined);if(warning)setError(warning);void refresh()}} cancel={()=>setEdit(undefined)}/>}
     {canEdit && admin && <Administration actor={actor} settings={shown.settings} categories={shown.categories} media={shown.media} refresh={()=>void refresh()} close={()=>setAdmin(false)}/>}
     {preview && <Preview {...preview} close={()=>setPreview(null)}/>}
   </main>
 }
-createRoot(document.getElementById('root')!).render(<Gate/>)
+const demoRequested = new URLSearchParams(location.search).get('demo') === '1'
+createRoot(document.getElementById('root')!).render(demoRequested ? <Board actor={demoUser} demo/> : <Gate/>)

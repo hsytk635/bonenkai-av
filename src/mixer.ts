@@ -1,6 +1,7 @@
 import { defaults, type Media, type Settings } from './model'
 type Bus = 'bgm' | 'entrance' | 'effect' | 'video'
 type Voice = { media:Media; buffer:AudioBuffer; source:AudioBufferSourceNode; gain:GainNode; started:number; offset:number; stopping:boolean }
+type Track = {media:Media; player:HTMLAudioElement; node:MediaElementAudioSourceNode; gain:GainNode}
 export class Mixer {
   readonly ctx = new AudioContext()
   readonly master = this.ctx.createGain()
@@ -10,16 +11,16 @@ export class Mixer {
   readonly buses = { bgm:this.ctx.createGain(), entrance:this.ctx.createGain(), effect:this.ctx.createGain(), video:this.ctx.createGain() }
   readonly voices = new Set<Voice>()
   private buffers = new Map<string, Promise<AudioBuffer>>()
-  private decodedEffectBytes = 0
   private lastEffect = new Map<string,number>()
   private bgmRequest = 0
   private generation = 0
-  private bgm: Voice | null = null
-  private paused: { media:Media; buffer:AudioBuffer; offset:number } | null = null
+  private bgm: Track | null = null
+  private tracks = new Map<string,Promise<Track>>()
+  private stopTimer?: number
   private video: Media | null = null
   private ducked = false
   private config = defaults
-  constructor() {
+  constructor(private onError:(message:string)=>void = ()=>{}) {
     const limiter = this.ctx.createDynamicsCompressor()
     limiter.threshold.value = -6
     limiter.ratio.value = 16
@@ -33,7 +34,8 @@ export class Mixer {
   }
   private ramp(param: AudioParam, value: number, ms: number) {
     const now = this.ctx.currentTime
-    param.cancelAndHoldAtTime(now)
+    if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(now)
+    else { param.cancelScheduledValues(now); param.setValueAtTime(param.value,now) }
     param.linearRampToValueAtTime(value, now + Math.max(ms, 5)/1000)
   }
   levels(values: Record<Bus | 'master',number>) {
@@ -62,27 +64,78 @@ export class Mixer {
     this.updateDuck()
   }
   muteVideo(ms=10) { this.ramp(this.videoGate.gain,0,ms); this.videoPlaying(null) }
-  preload(media:Media, url:string, keep = media.media_type === 'effect' && (media.duration ?? Infinity) <= 20) {
+  preload(media:Media, resolve:string | (()=>Promise<string>)) {
     const cached = this.buffers.get(media.storage_path)
     if (cached) return cached
-    const pending = fetch(url).then(r => {
+    const pending = Promise.resolve().then(()=>typeof resolve==='string'?resolve:resolve()).then(url=>fetch(url,{signal:AbortSignal.timeout(30000)})).then(r => {
       if (!r.ok) throw new Error('音声を取得できません')
       return r.arrayBuffer()
     }).then(bytes => this.ctx.decodeAudioData(bytes))
-    if (keep) {
+    if (media.media_type === 'effect' || media.media_type === 'entrance') {
       this.buffers.set(media.storage_path,pending)
-      void pending.then(buffer => {
-        if (this.buffers.get(media.storage_path) !== pending) return
-        const bytes = buffer.length * buffer.numberOfChannels * Float32Array.BYTES_PER_ELEMENT
-        if (this.decodedEffectBytes + bytes > 64 * 1024 * 1024) this.buffers.delete(media.storage_path)
-        else this.decodedEffectBytes += bytes
-      }, () => {
+      void pending.catch(() => {
         if (this.buffers.get(media.storage_path) === pending) this.buffers.delete(media.storage_path)
       })
     }
     return pending
   }
-  async play(media:Media, resolve:() => Promise<string>) {
+  prepareBgm(media:Media, resolve:() => Promise<string>, staged=false) {
+    const key = (staged ? 'staged:' : 'live:') + media.storage_path
+    const existing = this.tracks.get(key)
+    if (existing) return existing
+    const pending = resolve().then(url => {
+      const player = new Audio()
+      player.crossOrigin = 'anonymous'
+      player.preload = 'auto'
+      const node = this.ctx.createMediaElementSource(player)
+      const gain = this.ctx.createGain()
+      gain.gain.value = 0
+      node.connect(gain).connect(this.buses.bgm)
+      const track = {media,player,node,gain}
+      player.onended = () => { if (this.bgm === track) this.bgm = null }
+      return new Promise<Track>((accept,reject) => {
+        const cleanup = () => {
+          clearTimeout(timer)
+          player.removeEventListener('loadeddata',ready)
+          player.removeEventListener('error',failed)
+        }
+        const ready = () => { cleanup(); accept(track) }
+        const failed = () => {
+          cleanup()
+          this.dispose(track)
+          reject(new Error(media.title+' のBGMを読み込めません'))
+        }
+        const timer = window.setTimeout(failed,20000)
+        player.addEventListener('loadeddata',ready)
+        player.addEventListener('error',failed)
+        player.src = url
+      })
+    })
+    this.tracks.set(key,pending)
+    void pending.then(track => {
+      track.player.onerror = () => {
+        if (this.tracks.get(key) === pending) this.tracks.delete(key)
+        this.dispose(track)
+        this.onError(media.title+' のBGMを読み込めません。もう一度再生してください。')
+      }
+    },() => { if (this.tracks.get(key) === pending) this.tracks.delete(key) })
+    return pending
+  }
+  private dispose(track:Track) {
+    if (this.bgm === track) this.finishBgm()
+    track.player.onerror = null
+    track.player.pause()
+    track.player.removeAttribute('src')
+    track.player.load()
+    track.node.disconnect()
+    track.gain.disconnect()
+  }
+  private finishBgm() {
+    clearTimeout(this.stopTimer)
+    this.bgm?.player.pause()
+    this.bgm = null
+  }
+  async play(media:Media, resolve:() => Promise<string>, staged=false) {
     const gen = this.generation
     const request = media.media_type === 'bgm' ? ++this.bgmRequest : 0
     if (media.media_type === 'effect') {
@@ -92,14 +145,30 @@ export class Mixer {
     }
     const activation = this.ctx.state==='running' ? Promise.resolve() : this.ctx.resume()
     void activation.catch(()=>{})
-    const buffer = this.buffers.has(media.storage_path) ? await this.buffers.get(media.storage_path)! : await this.preload(media,await resolve())
-    await activation
-    if (gen !== this.generation || (request && request !== this.bgmRequest)) return
-    if (this.voices.size >= 32 && !request) return
     if (request) {
-      if (this.bgm) this.end(this.bgm,10)
-      this.paused = null
+      const track = await this.prepareBgm(media,resolve,staged)
+      await activation
+      if (gen !== this.generation || request !== this.bgmRequest) return
+      this.finishBgm()
+      this.bgm = track
+      track.media = media
+      track.player.loop = media.loop_enabled
+      track.player.currentTime = 0
+      track.gain.gain.cancelScheduledValues(this.ctx.currentTime)
+      track.gain.gain.setValueAtTime(media.fade_in_ms ? 0 : media.volume/100,this.ctx.currentTime)
+      if (media.fade_in_ms) track.gain.gain.linearRampToValueAtTime(media.volume/100,this.ctx.currentTime+media.fade_in_ms/1000)
+      try { await track.player.play() }
+      catch (error) {
+        if (this.bgm === track && request === this.bgmRequest && gen === this.generation) {
+          this.finishBgm()
+          throw error
+        }
+      }
+      return
     }
+    const buffer = await (this.buffers.get(media.storage_path) ?? this.preload(media,resolve))
+    await activation
+    if (gen !== this.generation || this.voices.size >= 32) return
     this.start(media,buffer,0)
   }
   private start(media:Media, buffer:AudioBuffer, offset:number, fadeIn = media.fade_in_ms) {
@@ -111,10 +180,8 @@ export class Mixer {
     source.connect(gain).connect(this.buses[media.media_type as Bus])
     const voice:Voice = {media,buffer,source,gain,offset,started:this.ctx.currentTime,stopping:false}
     this.voices.add(voice)
-    if (media.media_type === 'bgm') this.bgm = voice
     source.onended = () => {
       this.voices.delete(voice)
-      if (this.bgm === voice) this.bgm = null
       source.disconnect()
       gain.disconnect()
       this.updateDuck()
@@ -131,40 +198,53 @@ export class Mixer {
   }
   stop(ms?:number) {
     this.generation++
-    this.paused = null
+    const track = this.bgm
+    if (track) {
+      const fade = ms ?? track.media.fade_out_ms
+      clearTimeout(this.stopTimer)
+      if (!fade || track.player.paused) this.finishBgm()
+      else {
+        this.ramp(track.gain.gain,0,fade)
+        this.stopTimer = window.setTimeout(()=>this.finishBgm(),fade)
+      }
+    }
     for (const voice of this.voices) this.end(voice,ms ?? voice.media.fade_out_ms)
   }
   toggleBgm() {
     this.bgmRequest++
-    if (this.bgm && !this.bgm.stopping) {
-      const { media,buffer } = this.bgm
-      this.paused = {media,buffer,offset:this.position}
-      this.end(this.bgm,10)
-      this.bgm = null
-    } else if (this.paused) {
-      const { media,buffer,offset } = this.paused
-      this.paused = null
-      this.start(media,buffer,offset)
+    const track = this.bgm
+    if (!track) return
+    if (!track.player.paused) track.player.pause()
+    else {
+      this.ramp(track.gain.gain,track.media.volume/100,track.media.fade_in_ms)
+      return track.player.play()
     }
   }
   seekBgm(seconds:number) {
-    if (!Number.isFinite(seconds)) return
-    const track = this.bgm ?? this.paused
-    if (!track || this.bgm?.stopping) return
-    const offset = Math.max(0, Math.min(seconds,track.buffer.duration - 1/track.buffer.sampleRate))
-    if (this.paused) { this.paused.offset = offset; return }
-    if (this.bgm) {
-      this.end(this.bgm,10)
-      this.start(track.media,track.buffer,offset,10)
+    if (this.bgm && Number.isFinite(seconds)) this.bgm.player.currentTime = Math.max(0,Math.min(seconds,this.duration))
+  }
+  get duration() { return this.bgm?.player.duration ?? 0 }
+  get position() { return this.bgm?.player.currentTime ?? 0 }
+  get current() { return this.bgm?.media }
+  get isPaused() { return this.bgm?.player.paused ?? false }
+  retainAudio(paths:Set<string>) {
+    for (const path of this.buffers.keys()) if (!paths.has(path)) this.buffers.delete(path)
+    for (const [key,pending] of this.tracks) {
+      if (paths.has(key.slice(key.indexOf(':')+1))) continue
+      this.tracks.delete(key)
+      void pending.then(track=>this.dispose(track),()=>{})
     }
   }
-  get duration() { return (this.bgm ?? this.paused)?.buffer.duration ?? 0 }
-  get position() {
-    if (!this.bgm) return this.paused?.offset ?? 0
-    const pos = this.ctx.currentTime - this.bgm.started + this.bgm.offset
-    return this.bgm.media.loop_enabled ? pos % this.bgm.buffer.duration : pos
+  clearStaged() {
+    for (const [key,pending] of this.tracks) {
+      if (!key.startsWith('staged:')) continue
+      this.tracks.delete(key)
+      void pending.then(track=>this.dispose(track),()=>{})
+    }
   }
-  get current() { return this.bgm?.media ?? this.paused?.media }
-  get isPaused() { return !!this.paused }
-  clearBuffers() { this.buffers.clear(); this.decodedEffectBytes = 0 }
+  clearBuffers() {
+    this.buffers.clear()
+    for (const pending of this.tracks.values()) void pending.then(track=>this.dispose(track),()=>{})
+    this.tracks.clear()
+  }
 }

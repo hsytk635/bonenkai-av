@@ -9,7 +9,7 @@ export interface Media {
   created_by: string; created_at: string; updated_at: string; color: string; end_action: End
   checksum?: string
 }
-export interface Category { id: string; name: string; color: string; sort_order: number }
+export interface Category { id: string; name: string; color: string; sort_order: number; scheduled_time?: string | null }
 export interface Profile { user_id: string; display_name: string; role: Role }
 export interface Settings { duck: boolean; reduction: number; attack: number; release: number; standby: string }
 export const defaults: Settings = {duck:true,reduction:60,attack:100,release:500,standby:''}

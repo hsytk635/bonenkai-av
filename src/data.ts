@@ -72,6 +72,31 @@ async function readWithAccess<T>(read:()=>PromiseLike<{data:T;error:ReadError|nu
 
 export const maxSize = 50_000_000
 const formats: Record<string,string> = {mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',mp4:'video/mp4',webm:'video/webm',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'}
+export async function loadPublicLibrary() {
+  const base = new URL(import.meta.env.BASE_URL,location.href)
+  const response = await fetch(new URL('av-library.json',base))
+  if (!response.ok) throw new Error('公開素材一覧を取得できません')
+  const catalog = await response.json() as {media: Array<Pick<Media,'id'|'title'|'media_type'|'storage_path'> & Partial<Media>>;categories:Category[];settings?:Partial<Settings>}
+  const {categories} = catalog
+  const media:Media[] = catalog.media.map((item,index)=>({
+    category_id:null,file_name:item.storage_path.split('/').pop() ?? '',file_size:0,mime_type:'',duration:null,
+    volume:100,loop_enabled:false,ducking_enabled:item.media_type!=='bgm',fade_in_ms:0,fade_out_ms:250,
+    sort_order:index,thumbnail_path:null,created_by:'public',created_at:'',updated_at:'',color:'#72d6bc',
+    end_action:'standby',...item,
+  }))
+  const directory = new URL('media/',base)
+  for (const item of media) {
+    const source = new URL(item.storage_path,base)
+    if (source.origin !== directory.origin || !source.pathname.startsWith(directory.pathname)) {
+      throw new Error('公開素材は media/ に配置してください')
+    }
+  }
+  return {
+    media:media.sort((a,b)=>a.sort_order-b.sort_order),
+    categories:categories.sort((a,b)=>a.sort_order-b.sort_order),
+    settings:{...defaults,...catalog.settings},
+  }
+}
 export async function loadLibrary() {
   const connection = db!
   const [media,categories,settings] = await Promise.all([
@@ -200,6 +225,7 @@ export class Assets {
     const existing = this.files.get(m.storage_path) ?? this.local.get(m.storage_path)
     if (existing) return existing
     if (this.locked) throw new Error('本番セットにファイルがありません')
+    if (!db) return new URL(m.storage_path,new URL(import.meta.env.BASE_URL,location.href)).href
     return signed(m.storage_path)
   }
   async prepare(media:Media[], verify:(m:Media,u:string)=>Promise<unknown>, report:(count:number,total:number)=>void) {

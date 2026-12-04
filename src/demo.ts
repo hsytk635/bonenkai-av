@@ -1,4 +1,6 @@
-import { type Media, theme } from './model'
+import { type Category, type Media, theme } from './model'
+const steps = ['開会前','オープニング','開会挨拶','乾杯','歓談','お絵描き伝言ゲーム','100分の1アンケート','表彰','閉会']
+export const demoCategories:Category[] = steps.map((name,i)=>({id:'step-'+i,name,sort_order:i,color:'#72d6bc'}))
 export function makeDemo(local:Map<string,string>) {
   const specs = [
     ['bgm','開場BGM',220,'#72d6bc'],
@@ -29,6 +31,6 @@ export function makeDemo(local:Map<string,string>) {
     }
     const path='demo-'+i
     local.set(path,URL.createObjectURL(blob))
-    return {id:path,title,media_type:kind,category_id:null,storage_path:path,file_name:path,mime_type:blob.type,file_size:blob.size,duration:kind==='image'?null:duration,volume:100,loop_enabled:kind==='bgm',ducking_enabled:kind!=='bgm',fade_in_ms:20,fade_out_ms:300,sort_order:i,color,end_action:'standby',thumbnail_path:null,created_by:'demo',created_at:'2026-11-27',updated_at:'2026-11-27'}
+    return {id:path,title,media_type:kind,category_id:demoCategories[[0,1,5,6,1][i]].id,storage_path:path,file_name:path,mime_type:blob.type,file_size:blob.size,duration:kind==='image'?null:duration,volume:100,loop_enabled:kind==='bgm',ducking_enabled:kind!=='bgm',fade_in_ms:20,fade_out_ms:300,sort_order:i,color,end_action:'standby',thumbnail_path:null,created_by:'demo',created_at:'2026-11-27',updated_at:'2026-11-27'}
   })
 }

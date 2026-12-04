@@ -24,7 +24,8 @@ jobs:
           cache: npm
       - name: Check public configuration
         run: |
-          test -n "$VITE_SUPABASE_URL"
+          if [ -z "$VITE_SUPABASE_URL" ] && [ -z "$VITE_SUPABASE_PUBLISHABLE_KEY" ]; then exit 0; fi
+          test -n "$VITE_SUPABASE_URL" || exit 1
           case "$VITE_SUPABASE_PUBLISHABLE_KEY" in
             sb_publishable_*) ;;
             *) echo 'Set a Supabase publishable key in Actions variables'; exit 1 ;;

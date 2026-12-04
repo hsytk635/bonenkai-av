@@ -98,3 +98,6 @@ button.transport-toggle{min-width:5.5rem;min-height:44px;white-space:nowrap}
 .now-playing{margin-bottom:12px;padding-block:10px}
 .now-playing .playback-timeline{margin-bottom:0}
 @media(max-width:800px){.now-playing{position:sticky;top:0;z-index:2}}
+
+.schedule-step { margin-top: 1.25rem; }
+.schedule-step h3 { margin: 0 0 .65rem; font-size: 1rem; }

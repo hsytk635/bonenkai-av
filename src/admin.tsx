@@ -4,7 +4,7 @@ import { isVisual, kinds, labels, message, type Category, type Media, type Profi
 const roles = {admin:'管理者',editor:'編集者',viewer:'閲覧者'}
 export {roles}
 const check = ({error}:{error:unknown}) => { if (error) throw error }
-export function Editor({item,categories,actor,nextOrder,done,cancel}:{item:Media | null; categories:Category[];actor:Profile;nextOrder:number;done:()=>void;cancel:()=>void}) {
+export function Editor({item,categories,actor,nextOrder,done,cancel}:{item:Media | null; categories:Category[];actor:Profile;nextOrder:number;done:(warning?:string)=>void;cancel:()=>void}) {
   const [kind,setKind] = useState(item?.media_type ?? 'bgm')
   const [busy,setBusy] = useState(false)
   const [progress,setProgress] = useState(0)
@@ -25,10 +25,13 @@ export function Editor({item,categories,actor,nextOrder,done,cancel}:{item:Media
     const id = item?.id ?? crypto.randomUUID()
     const fields = {title:String(f.get('title')).trim(),media_type:kind,category_id:f.get('category') || null,color:f.get('color'),volume:Number(f.get('volume')),sort_order:Number(f.get('order')),fade_in_ms:Number(f.get('fadeIn')),fade_out_ms:Number(f.get('fadeOut')),loop_enabled:f.has('loop'),ducking_enabled:f.has('duck'),end_action:f.get('end')}
     const pending:string[]=[]
+    let warning:string|undefined
     setBusy(true);setError('');setProgress(0)
     try {
       if (!fields.title) throw new Error('表示名を入力してください')
-      if (item) check(await db!.from('media').update(fields).eq('id',id).select('id').single())
+      if (item && (!(file instanceof File) || !file.name)) {
+        check(await db!.from('media').update(fields).eq('id',id).select('id').single())
+      }
       else {
         if (!(file instanceof File)) throw new Error('ファイルを選択してください')
         const {ext,mime,checksum}=await inspect(file,kind)
@@ -37,7 +40,7 @@ export function Editor({item,categories,actor,nextOrder,done,cancel}:{item:Media
         if (duplicate.data) throw new Error('同じファイルが登録済みです — '+duplicate.data.title)
         const local = URL.createObjectURL(file)
         const media = await probe(local,kind,true).finally(()=>URL.revokeObjectURL(local))
-        const prefix = actor.user_id+'/'+id
+        const prefix = actor.user_id+'/'+(item ? crypto.randomUUID() : id)
         const path = prefix+'/original.'+ext
         pending.push(path)
         await upload(path,file,mime,setProgress)
@@ -47,11 +50,20 @@ export function Editor({item,categories,actor,nextOrder,done,cancel}:{item:Media
           pending.push(thumbnail)
           await upload(thumbnail,media.blob,'image/jpeg',()=>{})
         }
-        const result = await db!.from('media').insert({...fields,id,storage_path:path,thumbnail_path:thumbnail,file_name:file.name,mime_type:mime,file_size:file.size,duration:media.duration,created_by:actor.user_id,checksum})
-        check(result)
+        const updated = {...fields,storage_path:path,thumbnail_path:thumbnail,file_name:file.name,mime_type:mime,file_size:file.size,duration:media.duration,checksum}
+        if (item) {
+          const result = await db!.from('media').update(updated).eq('id',id).eq('storage_path',item.storage_path).select('id').maybeSingle()
+          check(result)
+          if (!result.data) throw new Error('この素材は別の操作で変更されました。開き直してください。')
+        } else check(await db!.from('media').insert({...updated,id,created_by:actor.user_id}))
         pending.length=0
+        if (item) {
+          const previous=[item.storage_path,...(item.thumbnail_path?[item.thumbnail_path]:[])]
+          const cleanup=await db!.storage.from(bucket).remove(previous)
+          if (cleanup.error) warning='差し替えは完了しました。旧ファイルの整理が必要です。'
+        }
       }
-      done()
+      done(warning)
     } catch (e) {
       const cleanup = pending.length ? await db!.storage.from(bucket).remove(pending) : null
       setError(message(e)+(cleanup?.error ? ' ／ 未使用ファイルの整理が必要です' : ''))
@@ -62,8 +74,8 @@ export function Editor({item,categories,actor,nextOrder,done,cancel}:{item:Media
     <fieldset disabled={busy} className="fields">
       <label>表示名<input name="title" required maxLength={120} value={title} onChange={e=>setTitle(e.target.value)}/></label>
       <label>種別<select value={kind} disabled={!!item} onChange={e=>setKind(e.target.value as Media['media_type'])}>{kinds.map(k=><option key={k} value={k}>{labels[k]}</option>)}</select></label>
-      {!item && <label className="wide">ファイル（50 MBまで）<input name="file" type="file" required accept=".mp3,.wav,.m4a,.mp4,.webm,.png,.jpg,.jpeg,.webp" onChange={e=>chooseFile(e.target.files?.[0])}/></label>}
-      {!item && kind==='video' && <p className="wide">MP4は映像H.264・音声AACを推奨します。</p>}
+      <label className="wide">{item?'差し替えファイル（任意・50 MBまで）':'ファイル（50 MBまで）'}<input name="file" type="file" required={!item} accept={item ? (kind==='video'?'.mp4,.webm':kind==='image'?'.png,.jpg,.jpeg,.webp':'.mp3,.wav,.m4a') : '.mp3,.wav,.m4a,.mp4,.webm,.png,.jpg,.jpeg,.webp'} onChange={e=>{if(!item)chooseFile(e.target.files?.[0])}}/></label>
+      {kind==='video' && <p className="wide">MP4は映像H.264・音声AACを推奨します。</p>}
       <label>カテゴリ<select name="category" defaultValue={item?.category_id ?? ''}><option value="">未分類</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       <label>表示色<input name="color" type="color" defaultValue={item?.color ?? '#65c5b1'}/></label>
       <label>音量（%）<input name="volume" type="number" min="0" max="100" defaultValue={item?.volume ?? 100} required/></label>
@@ -118,10 +130,10 @@ export function Administration({actor,settings,media,categories,refresh,close}:{
       </form>
       {members.map(p=><div className="row member" key={p.user_id}><span>{p.display_name}</span>{p.role==='admin'?<span>{roles.admin}</span>:<><select aria-label={p.display_name+'の権限'} value={p.role} onChange={e=>{const role=e.target.value;void run(async()=>{check(await db!.rpc('manage_member',{target:p.user_id,next_role:role}));await getMembers()})}}><option value="viewer">閲覧者</option><option value="editor">編集者</option></select><button type="button" className="danger" onClick={()=>{if(confirm(p.display_name+' のアクセスを取り消しますか？'))void run(async()=>{check(await db!.rpc('manage_member',{target:p.user_id,next_role:null}));await getMembers()})}}>アクセス取消</button></>}</div>)}
     </>}
-    <h3>カテゴリ</h3>
+    <h3>進行項目（カテゴリ）</h3>
     <select aria-label="編集するカテゴリ" value={category?.id ?? ''} onChange={e=>setCategory(categories.find(c=>c.id===e.target.value) ?? null)}><option value="">新規カテゴリ</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
-    <form className="row" key={category?.id ?? 'new'} onSubmit={e=>{const f=values(e);void run(async()=>{const data={name:f.get('name'),color:f.get('color'),sort_order:Number(f.get('order'))};check(category?await db!.from('categories').update(data).eq('id',category.id).select('id').single():await db!.from('categories').insert(data));setCategory(null)})}}>
-      <input name="name" aria-label="カテゴリ名" placeholder="カテゴリ名" defaultValue={category?.name} maxLength={120} required/><input type="color" name="color" aria-label="カテゴリ色" defaultValue={category?.color ?? '#65c5b1'}/><input type="number" name="order" aria-label="カテゴリ並び順" defaultValue={category?.sort_order ?? 0} required/><button>カテゴリを保存</button>
+    <form className="row" key={category?.id ?? 'new'} onSubmit={e=>{const f=values(e);void run(async()=>{const scheduled=f.get('scheduledTime');const data={name:f.get('name'),color:f.get('color'),sort_order:Number(f.get('order')),...(scheduled || category?.scheduled_time ? {scheduled_time:scheduled || null} : {})};check(category?await db!.from('categories').update(data).eq('id',category.id).select('id').single():await db!.from('categories').insert(data));setCategory(null)})}}>
+      <input name="name" aria-label="カテゴリ名" placeholder="カテゴリ名" defaultValue={category?.name} maxLength={120} required/><input type="color" name="color" aria-label="カテゴリ色" defaultValue={category?.color ?? '#65c5b1'}/><input type="number" name="order" aria-label="カテゴリ並び順" defaultValue={category?.sort_order ?? 0} required/><input type="time" name="scheduledTime" aria-label="開始時刻（任意）" defaultValue={category?.scheduled_time?.slice(0,5) ?? ''}/><button>カテゴリを保存</button>
       {category && <button type="button" className="danger" onClick={()=>{if(confirm('カテゴリを削除しますか？ メディアは未分類になります。'))void run(async()=>{check(await db!.from('categories').delete().eq('id',category.id).select('id').single());setCategory(null)})}}>削除</button>}
     </form>
     </fieldset><p role="status">{status}</p><button disabled={busy} onClick={close}>閉じる</button>

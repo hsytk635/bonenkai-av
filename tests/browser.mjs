@@ -196,6 +196,57 @@ try {
   assert.ok(result.formats.includes('video/webm'))
   assert.ok(result.m4aBytes?.length,'AAC M4A recording and playback')
   if(process.env.AV_TEST_M4A_FILE) await writeFile(process.env.AV_TEST_M4A_FILE,Buffer.from(result.m4aBytes))
+  await checkPublicLibrary(browser)
   assert.deepEqual(errors,[])
   console.log(browser.version(), 'passed: UI, fullscreen, offline, popup reopen, simultaneous effects, ducking, PNG/JPEG/WebP, '+result.formats.join(', ')+', AAC M4A')
 } finally {await browser?.close();await vite.close()}
+
+async function checkPublicLibrary(browser) {
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    const get = name => page.getByRole('article').filter({hasText:name})
+    let fetches=0
+    const wav=Buffer.alloc(44+2400*2)
+    wav.write('RIFF',0)
+    wav.writeUInt32LE(wav.length-8,4)
+    wav.write('WAVEfmt ',8)
+    wav.writeUInt32LE(16,16)
+    wav.writeUInt16LE(1,20)
+    wav.writeUInt16LE(1,22)
+    wav.writeUInt32LE(24000,24)
+    wav.writeUInt32LE(48000,28)
+    wav.writeUInt16LE(2,32)
+    wav.writeUInt16LE(16,34)
+    wav.write('data',36)
+    wav.writeUInt32LE(wav.length-44,40)
+    await page.route('**/av-library.json',route=>route.fulfill({json:{
+      categories:[
+        {id:'later',name:'あと',sort_order:20,color:'#72d6bc'},
+        {id:'first',name:'開会',scheduled_time:'18:00',sort_order:10,color:'#72d6bc'}
+      ],
+      media:[
+        {id:'sound',title:'公開チャイム',media_type:'effect',category_id:'first',storage_path:'media/chime.wav'},
+        {id:'missing',title:'取得失敗テスト',media_type:'effect',category_id:'later',storage_path:'media/missing.wav'}
+      ]
+    }}))
+    await page.route('**/media/chime.wav',route=>{
+      fetches++
+      return route.fulfill({contentType:'audio/wav',body:wav})
+    })
+    await page.route('**/media/missing.wav',route=>route.fulfill({status:404}))
+    await page.goto('http://127.0.0.1:'+testPort+'/')
+    await get('公開チャイム').getByText('準備完了').waitFor()
+    await get('取得失敗テスト').getByText('読み込み失敗').waitFor()
+    assert.equal(fetches,1,'Effect downloaded before audio activation')
+    assert.deepEqual(await page.locator('.schedule-step h3').allTextContents(),['18:00 開会','あと'])
+    await page.getByRole('button',{name:'音声を有効化',exact:true}).click()
+    for (let i=0;i<3;i++) {
+      await get('公開チャイム').getByRole('button',{name:/本番出力/}).click()
+      await page.waitForTimeout(185)
+    }
+    assert.equal(fetches,1,'Effect playback reuses the decoded buffer')
+    assert.equal(await page.locator('iframe').count(),0)
+    console.log('Passed: public media, schedule, preloading, load error and three replays with one sound request')
+  } finally { await context.close() }
+}
