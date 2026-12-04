@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { Upload } from 'tus-js-client'
+import { scheduleTemplate } from './demo'
 import { defaults, type Category, type Media, type Profile, type Settings } from './model'
 export const inviteSetup = /(?:[#&]type=)(invite|recovery)(?:&|$)/.test(location.hash)
 const url = import.meta.env.VITE_SUPABASE_URL
@@ -96,6 +97,13 @@ export async function loadPublicLibrary() {
     categories:categories.sort((a,b)=>a.sort_order-b.sort_order),
     settings:{...defaults,...catalog.settings},
   }
+}
+export async function installSchedule() {
+  const categories = scheduleTemplate.map(([time,name],sort_order)=>({
+    name:time+' '+name,sort_order,color:'#ffca50',
+  }))
+  const {error} = await db!.from('categories').upsert(categories,{onConflict:'name',ignoreDuplicates:true})
+  if (error) throw error
 }
 export async function loadLibrary() {
   const connection = db!

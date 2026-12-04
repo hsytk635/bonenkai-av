@@ -2,11 +2,11 @@ import { createRoot } from 'react-dom/client'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Administration, Editor, Reorder, removeMedia, roles } from './admin'
-import { Assets, db, inviteSetup, loadLibrary, loadPublicLibrary, probe, profile, signed, sharedLinkCode, openSharedSession, forgetSharedLink } from './data'
+import { Assets, db, inviteSetup, loadLibrary, installSchedule, loadPublicLibrary, probe, profile, signed, sharedLinkCode, openSharedSession, forgetSharedLink } from './data'
 import { demoCategories, makeDemo } from './demo'
 import { Mixer } from './mixer'
 import { Output } from './output'
-import { defaults, isVisual, kinds, labels, message, theme, time, type Kind, type Media, type Profile } from './model'
+import { categoryDisplay, defaults, isVisual, kinds, labels, message, theme, time, type Kind, type Media, type Profile } from './model'
 import './style.css'
 type Library = Awaited<ReturnType<typeof loadLibrary>>
 const empty:Library = {media:[],categories:[],settings:defaults}
@@ -165,6 +165,7 @@ function PlaybackTimeline({label,kind,position,duration,paused,seek,toggle}:{
 function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:boolean;publicCatalog?:Library;onSignOut?:()=>Promise<unknown>}) {
   const assets=useMemo(()=>new Assets(),[])
   const [library,setLibrary]=useState<Library>(()=>demo?{...empty,categories:demoCategories,media:makeDemo(assets.local)}:publicCatalog ?? empty)
+  const scheduleAttempted=useRef(false)
   const [frozen,setFrozen]=useState<Library|null>(null)
   const shown=frozen ?? library
   const [levels,setLevels]=useState(levelsDefault)
@@ -195,8 +196,19 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const canEdit=!!db && !demo && actor.role!=='viewer' && !frozen && !prepare
   const refresh=useCallback(async()=>{
     if(!db || demo)return
-    try {setLibrary(await loadLibrary())} catch(e){setError(message(e))}
-  },[demo])
+    try {
+      const current=await loadLibrary()
+      if (!current.categories.length && actor.role!=='viewer' && !scheduleAttempted.current) {
+        scheduleAttempted.current=true
+        try {
+          await installSchedule()
+          setLibrary(await loadLibrary())
+          return
+        } catch (e) { setError('進行表を共有保存できませんでした。'+message(e)) }
+      }
+      setLibrary(current)
+    } catch(e){setError(message(e))}
+  },[demo,actor.role])
   useEffect(()=>{
     if(!db || demo)return
     void refresh()
@@ -347,10 +359,11 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     await assets.clear();setReady(false);setFrozen(null);setStatus('')
     void refresh()
   }
+  const categories=db && !demo && !shown.categories.length ? demoCategories : shown.categories
   const rows=shown.media.filter(m=>tab==='all' || m.media_type===tab)
   const renderCue=(m:Media)=>{
     const cat=shown.categories.find(c=>c.id===m.category_id)
-    return <><Thumbnail media={m} local={assets.local}/><span className="cueText"><small>{labels[m.media_type]}{cat?' / '+cat.name:''}</small><strong>{m.title}</strong></span></>
+    return <><Thumbnail media={m} local={assets.local}/><span className="cueText"><small>{labels[m.media_type]}{cat?' / '+categoryDisplay(cat).name:''}</small><strong>{m.title}</strong></span></>
   }
   const video=output?.connected && output.media?.media_type==='video'?output.video:null
   const duration=video?.duration ?? NaN
@@ -374,7 +387,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
           <button className="primary" onClick={()=>{setRegistration('visual');setEdit(null)}}>＋ 映像を登録</button></div>}</div>
         <nav className="tabs" aria-label="メディア種別">{(['all',...kinds] as const).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>setTab(k)}>{k==='all'?'すべて':labels[k]}</button>)}</nav>
         <div className="schedule-columns" aria-hidden="true"><span>時刻</span><span>プログラム</span><span>音響PC</span><span>映像PC</span></div>
-        {[...shown.categories.map(c=>({id:c.id,name:c.name,scheduledTime:c.scheduled_time})),{id:null,name:'未分類',scheduledTime:null}].map(group=>{
+        {[...categories.map(c=>({id:c.id,name:categoryDisplay(c).name,scheduledTime:categoryDisplay(c).time})),{id:null,name:'未分類',scheduledTime:null}].map(group=>{
           const cues=rows.filter(m=>(shown.categories.some(c=>c.id===m.category_id)?m.category_id:null)===group.id)
           if(!cues.length && (tab!=='all' || group.id===null))return null
           return <section className="schedule-step" key={group.id ?? 'uncategorized'}>
@@ -434,7 +447,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
         <p>{moving.title}</p>
         <label>移動先<select name="destination" defaultValue={moving.category_id ?? ''} disabled={savingMove}>
           {shown.categories.map(category=><option key={category.id} value={category.id}>
-            {category.scheduled_time ? category.scheduled_time.slice(0,5)+' ' : ''}{category.name}
+            {categoryDisplay(category).time?.slice(0,5)} {categoryDisplay(category).name}
           </option>)}
           <option value="">未分類</option>
         </select></label>

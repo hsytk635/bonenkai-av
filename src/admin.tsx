@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
 import { bucket, db, fileFamily, inspect, probe, upload } from './data'
-import { isVisual, kinds, labels, message, type Category, type Media, type Profile, type Settings } from './model'
+import { categoryDisplay, isVisual, kinds, labels, message, type Category, type Media, type Profile, type Settings } from './model'
 const roles = {admin:'管理者',editor:'編集者',viewer:'閲覧者'}
 export {roles}
 const check = ({error}:{error:unknown}) => { if (error) throw error }
@@ -93,7 +93,7 @@ export function Editor({item,categories,actor,nextOrder,done,cancel,registration
       <label>種別<select value={kind} disabled={!!item} onChange={e=>setKind(e.target.value as Media['media_type'])}>{allowedKinds.map(k=><option key={k} value={k}>{labels[k]}</option>)}</select></label>
       <label className="wide">{item?'差し替えファイル（任意・50 MBまで）':'ファイル（50 MBまで）'}<input name="file" type="file" required={!item} accept={item ? (kind==='video'?'.mp4,.webm':kind==='image'?'.png,.jpg,.jpeg,.webp':'.mp3,.wav,.m4a') : registration==='audio'?'.mp3,.wav,.m4a':'.mp4,.webm,.png,.jpg,.jpeg,.webp'} onChange={e=>{if(!item)chooseFile(e.target.files?.[0])}}/></label>
       {kind==='video' && <p className="wide">MP4は映像H.264・音声AACを推奨します。</p>}
-      <label>進行項目<select name="category" defaultValue={item ? item.category_id ?? '' : categories[0]?.id ?? ''}><option value="">未分類</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <label>進行項目<select name="category" defaultValue={item ? item.category_id ?? '' : categories[0]?.id ?? ''}><option value="">未分類</option>{categories.map(c=><option key={c.id} value={c.id}>{categoryDisplay(c).time?.slice(0,5)} {categoryDisplay(c).name}</option>)}</select></label>
       <label>表示色<input name="color" type="color" defaultValue={item?.color ?? '#65c5b1'}/></label>
       <label>音量（%）<input name="volume" type="number" min="0" max="100" defaultValue={item?.volume ?? 100} required/></label>
       <label>並び順<input name="order" type="number" defaultValue={item?.sort_order ?? nextOrder} required/></label>
@@ -148,7 +148,7 @@ export function Administration({actor,settings,media,categories,refresh,close}:{
       {members.map(p=><div className="row member" key={p.user_id}><span>{p.display_name}</span>{p.role==='admin'?<span>{roles.admin}</span>:<><select aria-label={p.display_name+'の権限'} value={p.role} onChange={e=>{const role=e.target.value;void run(async()=>{check(await db!.rpc('manage_member',{target:p.user_id,next_role:role}));await getMembers()})}}><option value="viewer">閲覧者</option><option value="editor">編集者</option></select><button type="button" className="danger" onClick={()=>{if(confirm(p.display_name+' のアクセスを取り消しますか？'))void run(async()=>{check(await db!.rpc('manage_member',{target:p.user_id,next_role:null}));await getMembers()})}}>アクセス取消</button></>}</div>)}
     </>}
     <h3>進行項目（カテゴリ）</h3>
-    <select aria-label="編集するカテゴリ" value={category?.id ?? ''} onChange={e=>setCategory(categories.find(c=>c.id===e.target.value) ?? null)}><option value="">新規カテゴリ</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
+    <select aria-label="編集するカテゴリ" value={category?.id ?? ''} onChange={e=>setCategory(categories.find(c=>c.id===e.target.value) ?? null)}><option value="">新規カテゴリ</option>{categories.map(c=><option key={c.id} value={c.id}>{categoryDisplay(c).time?.slice(0,5)} {categoryDisplay(c).name}</option>)}</select>
     <form className="row" key={category?.id ?? 'new'} onSubmit={e=>{const f=values(e);void run(async()=>{const scheduled=f.get('scheduledTime');const data={name:f.get('name'),color:f.get('color'),sort_order:Number(f.get('order')),...(scheduled || category?.scheduled_time ? {scheduled_time:scheduled || null} : {})};check(category?await db!.from('categories').update(data).eq('id',category.id).select('id').single():await db!.from('categories').insert(data));setCategory(null)})}}>
       <input name="name" aria-label="カテゴリ名" placeholder="カテゴリ名" defaultValue={category?.name} maxLength={120} required/><input type="color" name="color" aria-label="カテゴリ色" defaultValue={category?.color ?? '#65c5b1'}/><input type="number" name="order" aria-label="カテゴリ並び順" defaultValue={category?.sort_order ?? 0} required/><input type="time" name="scheduledTime" aria-label="開始時刻（任意）" defaultValue={category?.scheduled_time?.slice(0,5) ?? ''}/><button>カテゴリを保存</button>
       {category && <button type="button" className="danger" onClick={()=>{if(confirm('カテゴリを削除しますか？ メディアは未分類になります。'))void run(async()=>{check(await db!.from('categories').delete().eq('id',category.id).select('id').single());setCategory(null)})}}>削除</button>}

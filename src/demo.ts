@@ -1,12 +1,12 @@
 import { type Category, type Media, theme } from './model'
-const steps = [
+export const scheduleTemplate = [
   ['18:00','受付開始'],['18:30','オープニングアクト、開会あいさつ'],
   ['18:35','オブザーバー紹介、乾杯'],['18:40','歓談'],
   ['19:00','交流企画①'],['19:30','歓談'],['20:00','交流企画②'],
   ['20:30','歓談'],['20:45','表彰'],['20:53','閉会挨拶'],
   ['20:55','写真撮影'],['21:00','閉会'],
 ]
-export const demoCategories:Category[] = steps.map(([scheduled_time,name],i)=>({
+export const demoCategories:Category[] = scheduleTemplate.map(([scheduled_time,name],i)=>({
   id:'step-'+i,name,scheduled_time,sort_order:i,color:'#ffca50',
 }))
 export function makeDemo(local:Map<string,string>) {

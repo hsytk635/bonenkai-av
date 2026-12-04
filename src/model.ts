@@ -19,3 +19,8 @@ export const theme = '南③忘年会アワー 笑っていいとも！！！'
 export const isVisual = (m: Media) => m.media_type === 'video' || m.media_type === 'image'
 export const message = (e: unknown) => e && typeof e === 'object' && 'message' in e ? String(e.message) : String(e)
 export const time = (s: number) => Number.isFinite(s) ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2,'0') : '—'
+
+export function categoryDisplay(category:Category) {
+  const prefix = /^(\d{2}:\d{2}) (.+)$/.exec(category.name)
+  return {time:category.scheduled_time ?? prefix?.[1],name:prefix?.[2] ?? category.name}
+}
