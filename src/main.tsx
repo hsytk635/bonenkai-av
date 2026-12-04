@@ -178,6 +178,8 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const [prepare,setPrepare]=useState(false)
   const [tab,setTab]=useState<Kind|'all'>('all')
   const [reorder,setReorder]=useState(false)
+  const [moving,setMoving]=useState<Media|null>(null)
+  const [savingMove,setSavingMove]=useState(false)
   const [registration,setRegistration]=useState<'audio'|'visual'>('audio')
   const [edit,setEdit]=useState<Media|null|undefined>(undefined)
   const [admin,setAdmin]=useState(false)
@@ -288,9 +290,45 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
       }
     })
   }
+  function deleteCue(media:Media) {
+    if (!confirm(media.title+' を進行表から削除しますか？')) return
+    void run(async()=>{
+      if (demo) {
+        mixer?.stopMedia(media.id)
+        if (output?.media?.id===media.id) output.clear(false)
+        const url=assets.local.get(media.storage_path)
+        if (url) URL.revokeObjectURL(url)
+        assets.local.delete(media.storage_path)
+        setLibrary(previous=>({...previous,media:previous.media.filter(item=>item.id!==media.id)}))
+        return
+      }
+      try {
+        await removeMedia(media)
+        mixer?.stopMedia(media.id)
+        if (output?.media?.id===media.id) output.clear(false)
+      } finally { await refresh() }
+    })
+  }
+  async function moveCue(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!moving || savingMove) return
+    const category=String(new FormData(event.currentTarget).get('destination') ?? '') || null
+    const id=moving.id
+    setSavingMove(true)
+    await run(async()=>{
+      if (!demo && category!==moving.category_id) {
+        const {error}=await db!.from('media').update({category_id:category}).eq('id',id).select('id').single()
+        if (error) throw error
+      }
+      setLibrary(previous=>({...previous,media:previous.media.map(item=>item.id===id?{...item,category_id:category}:item)}))
+      setMoving(null)
+      if (!demo) void refresh()
+    })
+    setSavingMove(false)
+  }
   async function stage() {
     const {mixer}=getEngine()
-    if(edit!==undefined || admin || preview || reorder)throw new Error('編集やプレビューを閉じてから準備してください')
+    if(edit!==undefined || admin || preview || reorder || moving)throw new Error('編集やプレビューを閉じてから準備してください')
     if(!shown.media.length)throw new Error('ライブラリに素材を登録してください')
     setPrepare(true);setReady(false);setStatus('事前読み込みを開始…')
     try {
@@ -352,7 +390,8 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
             <button disabled={!isVisual(m) && !frozen && readiness[m.storage_path]==='読み込み中'} className="cuePlay" aria-label={m.title+'を本番出力'} onClick={()=>play(m)}><span className="playIcon" aria-hidden>{active?'●':'▶'}</span><span className="cueText"><strong>{m.title}</strong></span></button>
             <div className="cueActions">{!isVisual(m) && <span>{frozen?'準備完了':readiness[m.storage_path] ?? '未準備'}</span>}{active && <span className="ok">{m.media_type==='bgm' && mixer?.isPaused?'一時停止':isVisual(m)?signal:'再生中'}</span>}
               <button onClick={()=>void run(async()=>setPreview({media:m,url:await assets.resolve(m)}))}>確認</button>
-              {canEdit && <><button onClick={()=>setEdit(m)}>編集</button><button onClick={()=>{if(confirm(m.title+' を共有ライブラリから削除しますか？'))void run(async()=>{try{await removeMedia(m)}finally{await refresh()}})}}>削除</button></>}
+              {(canEdit || canRegister) && <><button onClick={()=>setMoving(m)}>移動</button><button className="cue-delete" onClick={()=>deleteCue(m)}>削除</button></>}
+              {canEdit && <button onClick={()=>setEdit(m)}>編集</button>}
             </div></article>
         })}</div>
           })}</section>
@@ -389,6 +428,21 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
         assets.local.set(media.storage_path,url)
         setLibrary(previous=>({...previous,media:[...previous.media,media]}))
       } : undefined} actor={actor} categories={shown.categories} nextOrder={shown.media.reduce((top,m)=>Math.max(top,m.sort_order),0)+1} done={warning=>{setEdit(undefined);if(warning)setError(warning);void refresh()}} cancel={()=>setEdit(undefined)}/>}
+    {(canEdit || canRegister) && moving && <dialog open className="panel dialog">
+      <form onSubmit={event=>void moveCue(event)}>
+        <h2>素材を移動</h2>
+        <p>{moving.title}</p>
+        <label>移動先<select name="destination" defaultValue={moving.category_id ?? ''} disabled={savingMove}>
+          {shown.categories.map(category=><option key={category.id} value={category.id}>
+            {category.scheduled_time ? category.scheduled_time.slice(0,5)+' ' : ''}{category.name}
+          </option>)}
+          <option value="">未分類</option>
+        </select></label>
+        {error && <p role="alert">{error}</p>}
+        <div className="row"><button className="primary" disabled={savingMove}>移動する</button>
+          <button type="button" disabled={savingMove} onClick={()=>setMoving(null)}>閉じる</button></div>
+      </form>
+    </dialog>}
     {canEdit && admin && <Administration actor={actor} settings={shown.settings} categories={shown.categories} media={shown.media} refresh={()=>void refresh()} close={()=>setAdmin(false)}/>}
     {preview && <Preview {...preview} close={()=>setPreview(null)}/>}
   </main>

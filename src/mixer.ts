@@ -196,6 +196,10 @@ export class Mixer {
     this.ramp(voice.gain.gain,0,ms)
     voice.source.stop(this.ctx.currentTime + Math.max(5,ms)/1000)
   }
+  stopMedia(id:string) {
+    if (this.bgm?.media.id===id) this.finishBgm()
+    for (const voice of this.voices) if (voice.media.id===id) this.end(voice,0)
+  }
   stop(ms?:number) {
     this.generation++
     const track = this.bgm

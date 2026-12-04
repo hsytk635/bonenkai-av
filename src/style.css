@@ -144,3 +144,5 @@ button.transport-toggle{min-width:5.5rem;min-height:44px;white-space:nowrap}
   .cue-lane:not(:has(.lane-empty))::before{content:"音響PC";font-size:.8rem;color:#ff9c7a}
   .visual-lane:not(:has(.lane-empty))::before{content:"映像PC";color:#62d2ff}
 }
+
+.console .cue-lane button.cue-delete{color:#ffb2a8;border-color:#8a4f50}
