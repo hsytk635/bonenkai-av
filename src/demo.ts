@@ -1,6 +1,14 @@
 import { type Category, type Media, theme } from './model'
-const steps = ['開会前','オープニング','開会挨拶','乾杯','歓談','お絵描き伝言ゲーム','100分の1アンケート','表彰','閉会']
-export const demoCategories:Category[] = steps.map((name,i)=>({id:'step-'+i,name,sort_order:i,color:'#72d6bc'}))
+const steps = [
+  ['18:00','受付開始'],['18:30','オープニングアクト、開会あいさつ'],
+  ['18:35','オブザーバー紹介、乾杯'],['18:40','歓談'],
+  ['19:00','交流企画①'],['19:30','歓談'],['20:00','交流企画②'],
+  ['20:30','歓談'],['20:45','表彰'],['20:53','閉会挨拶'],
+  ['20:55','写真撮影'],['21:00','閉会'],
+]
+export const demoCategories:Category[] = steps.map(([scheduled_time,name],i)=>({
+  id:'step-'+i,name,scheduled_time,sort_order:i,color:'#ffca50',
+}))
 export function makeDemo(local:Map<string,string>) {
   const specs = [
     ['bgm','開場BGM',220,'#72d6bc'],
@@ -31,6 +39,6 @@ export function makeDemo(local:Map<string,string>) {
     }
     const path='demo-'+i
     local.set(path,URL.createObjectURL(blob))
-    return {id:path,title,media_type:kind,category_id:demoCategories[[0,1,5,6,1][i]].id,storage_path:path,file_name:path,mime_type:blob.type,file_size:blob.size,duration:kind==='image'?null:duration,volume:100,loop_enabled:kind==='bgm',ducking_enabled:kind!=='bgm',fade_in_ms:20,fade_out_ms:300,sort_order:i,color,end_action:'standby',thumbnail_path:null,created_by:'demo',created_at:'2026-11-27',updated_at:'2026-11-27'}
+    return {id:path,title,media_type:kind,category_id:demoCategories[[0,1,4,6,1][i]].id,storage_path:path,file_name:path,mime_type:blob.type,file_size:blob.size,duration:kind==='image'?null:duration,volume:100,loop_enabled:kind==='bgm',ducking_enabled:kind!=='bgm',fade_in_ms:20,fade_out_ms:300,sort_order:i,color,end_action:'standby',thumbnail_path:null,created_by:'demo',created_at:'2026-11-27',updated_at:'2026-11-27'}
   })
 }

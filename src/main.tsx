@@ -331,21 +331,27 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
         {reorder ? <Reorder media={shown.media} kind={tab} renderCue={renderCue} done={async()=>{await refresh();setReorder(false)}} cancel={()=>{setReorder(false);void refresh()}}/> : <>
         <div className="sectionHead"><h2>進行スケジュール</h2>{canEdit && <div className="row">{rows.length>1 && <button onClick={()=>setReorder(true)}>並べ替えモード</button>}<button className="primary" onClick={()=>setEdit(null)}>＋ メディア登録</button></div>}</div>
         <nav className="tabs" aria-label="メディア種別">{(['all',...kinds] as const).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>setTab(k)}>{k==='all'?'すべて':labels[k]}</button>)}</nav>
+        <div className="schedule-columns" aria-hidden="true"><span>時刻</span><span>プログラム</span><span>音響PC</span><span>映像PC</span></div>
         {[...shown.categories.map(c=>({id:c.id,name:c.name,scheduledTime:c.scheduled_time})),{id:null,name:'未分類',scheduledTime:null}].map(group=>{
           const cues=rows.filter(m=>(shown.categories.some(c=>c.id===m.category_id)?m.category_id:null)===group.id)
           if(!cues.length && (tab!=='all' || group.id===null))return null
           return <section className="schedule-step" key={group.id ?? 'uncategorized'}>
-          <h3>{group.scheduledTime && <time>{group.scheduledTime.slice(0,5)} </time>}{group.name}</h3>
-          {!cues.length && <p className="empty">登録素材なし</p>}
-          <div className="cards">{cues.map(m=>{
+          <div className="schedule-time">{group.scheduledTime ? <time>{group.scheduledTime.slice(0,5)}</time> : <span>—</span>}</div>
+          <h3>{group.name}</h3>
+          {([false,true] as const).map(visual=>{
+            const lane=cues.filter(m=>isVisual(m)===visual)
+            return <div className={'cue-lane '+(visual?'visual-lane':'audio-lane')} key={String(visual)} aria-label={visual?'映像PC':'音響PC'}>
+            {lane.length===0 && <span className="lane-empty" aria-label="登録素材なし">—</span>}
+            {lane.map(m=>{
           const active=output?.media?.id===m.id || mixer?.current?.id===m.id || Array.from(mixer?.voices ?? []).some(v=>v.media.id===m.id)
           return <article className={'cue'+(active?' active':'')} key={m.id} style={{'--cue':m.color} as CSSProperties}>
-            <button disabled={!isVisual(m) && !frozen && readiness[m.storage_path]==='読み込み中'} className="cuePlay" aria-label={m.title+'を本番出力'} onClick={()=>play(m)}>{renderCue(m)}<span className="playIcon">{active?'●':'▶'}</span></button>
+            <button disabled={!isVisual(m) && !frozen && readiness[m.storage_path]==='読み込み中'} className="cuePlay" aria-label={m.title+'を本番出力'} onClick={()=>play(m)}><span className="playIcon" aria-hidden>{active?'●':'▶'}</span><span className="cueText"><strong>{m.title}</strong></span></button>
             <div className="cueActions">{!isVisual(m) && <span>{frozen?'準備完了':readiness[m.storage_path] ?? '未準備'}</span>}{active && <span className="ok">{m.media_type==='bgm' && mixer?.isPaused?'一時停止':isVisual(m)?signal:'再生中'}</span>}
               <button onClick={()=>void run(async()=>setPreview({media:m,url:await assets.resolve(m)}))}>確認</button>
               {canEdit && <><button onClick={()=>setEdit(m)}>編集</button><button onClick={()=>{if(confirm(m.title+' を共有ライブラリから削除しますか？'))void run(async()=>{try{await removeMedia(m)}finally{await refresh()}})}}>削除</button></>}
             </div></article>
-        })}</div></section>
+        })}</div>
+          })}</section>
         })}
         {!rows.length && <p className="empty">表示できるメディアがありません。</p>}
         </>}

@@ -101,3 +101,46 @@ button.transport-toggle{min-width:5.5rem;min-height:44px;white-space:nowrap}
 
 .schedule-step { margin-top: 1.25rem; }
 .schedule-step h3 { margin: 0 0 .65rem; font-size: 1rem; }
+
+/* Show schedule */
+:root:has(.console){color-scheme:dark;background:#10111b;color:#f3f5ff}
+.console{--panel:#171a29;--border:#363e57;--accent:#ffca50;--secondary:#acb8d1;color:#f3f5ff;max-width:1500px}
+.console .top h1{margin-top:.15rem}
+.console .statusbar,.console button,.console input:not([type=range]),.console select{background:#20253a;color:#f3f5ff;border-color:#454e69}
+.console button:not(:disabled):hover,.console .tabs button[aria-pressed=true]{background:#303952;border-color:#ffca50;color:#fff}
+.console button.primary{background:#ffca50;color:#231802;border-color:#ffca50}
+.console button.solid{background:#992f32;color:white;border-color:#e77472}
+.console .demo,.console .warn{color:#ffcd83}
+.console :focus-visible{outline-color:#ffca50}
+.console .mixer{box-shadow:0 -8px 24px #07080d99}
+.console .library:not(:has(.reorder)){background:transparent;border-color:transparent}
+.schedule-columns,.schedule-step{display:grid;grid-template-columns:4.5rem minmax(0,1.15fr) repeat(2,minmax(0,1fr));gap:.65rem;align-items:start}
+.schedule-columns{padding:.4rem 0;color:var(--secondary);font-size:.875rem;font-weight:700}
+.schedule-columns span:nth-child(3){color:#ff9c7a}
+.schedule-columns span:nth-child(4){color:#62d2ff}
+.schedule-step{position:relative;margin:0;padding:.55rem 0 .85rem;min-height:4.75rem}
+.schedule-step::before{content:"";position:absolute;left:4.125rem;top:0;bottom:0;border-left:1px solid #41475e}
+.schedule-time{position:relative;padding-right:1rem;text-align:right;font-weight:800;font-variant-numeric:tabular-nums}
+.schedule-time::after{content:"";position:absolute;right:0;top:.5rem;width:.7rem;height:.7rem;border:2px solid #ffca50;border-radius:50%;background:#10111b}
+.schedule-step h3{margin:0;padding:.6rem .7rem;min-height:44px;border:1px solid #363e57;border-left:3px solid #ffca50;border-radius:6px;background:#1a1d2d;overflow-wrap:anywhere}
+.cue-lane{display:grid;gap:.4rem;min-width:0}
+.cue-lane .cue{--lane:#ff9c7a;--lane-edge:#995440;background:#2a1d23;border:1px solid var(--lane-edge);border-radius:6px}
+.visual-lane .cue{--lane:#62d2ff;--lane-edge:#34718e;background:#142634}
+.cue-lane .cue.active{border-color:var(--lane);box-shadow:0 0 0 1px var(--lane)}
+.cue-lane .cue button.cuePlay{min-height:42px;padding:.35rem .5rem;background:transparent}
+.cue-lane .cue button.cuePlay:not(:disabled):hover{background:#ffffff16}
+.cue-lane .playIcon,.cue-lane .cue.active .playIcon{width:24px;height:24px;border-radius:4px;background:var(--lane);color:#13141e}
+.cue-lane .cueText strong{font-size:.9rem}
+.cue-lane .cueActions{flex-wrap:wrap;justify-content:flex-start;padding:0 .45rem .3rem;color:var(--secondary)}
+.cue-lane .cueActions button{min-height:28px}
+.lane-empty{color:var(--secondary);padding:.5rem}
+@media(max-width:630px){
+  .schedule-columns{display:none}
+  .schedule-step{grid-template-columns:3.7rem repeat(2,minmax(0,1fr));gap:.45rem}
+  .schedule-step::before{left:3.35rem}
+  .schedule-step h3{grid-column:2 / -1}
+  .audio-lane{grid-column:2}
+  .visual-lane{grid-column:3}
+  .cue-lane:not(:has(.lane-empty))::before{content:"音響PC";font-size:.8rem;color:#ff9c7a}
+  .visual-lane:not(:has(.lane-empty))::before{content:"映像PC";color:#62d2ff}
+}

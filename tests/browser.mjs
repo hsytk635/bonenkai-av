@@ -239,7 +239,8 @@ async function checkPublicLibrary(browser) {
     await get('公開チャイム').getByText('準備完了').waitFor()
     await get('取得失敗テスト').getByText('読み込み失敗').waitFor()
     assert.equal(fetches,1,'Effect downloaded before audio activation')
-    assert.deepEqual(await page.locator('.schedule-step h3').allTextContents(),['18:00 開会','あと'])
+    assert.deepEqual(await page.locator('.schedule-step h3').allTextContents(),['開会','あと'])
+    assert.equal(await page.locator('.schedule-step time').textContent(),'18:00')
     await page.getByRole('button',{name:'音声を有効化',exact:true}).click()
     for (let i=0;i<3;i++) {
       await get('公開チャイム').getByRole('button',{name:/本番出力/}).click()
