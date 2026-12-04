@@ -4,8 +4,9 @@ import { isVisual, kinds, labels, message, type Category, type Media, type Profi
 const roles = {admin:'管理者',editor:'編集者',viewer:'閲覧者'}
 export {roles}
 const check = ({error}:{error:unknown}) => { if (error) throw error }
-export function Editor({item,categories,actor,nextOrder,done,cancel}:{item:Media | null; categories:Category[];actor:Profile;nextOrder:number;done:(warning?:string)=>void;cancel:()=>void}) {
-  const [kind,setKind] = useState(item?.media_type ?? 'bgm')
+export function Editor({item,categories,actor,nextOrder,done,cancel,registration,onLocal}:{item:Media | null; categories:Category[];actor:Profile;nextOrder:number;done:(warning?:string)=>void;cancel:()=>void;registration?:'audio'|'visual';onLocal?:(media:Media,url:string)=>void}) {
+  const allowedKinds = kinds.filter(kind=>!registration || (registration==='visual')===(kind==='video' || kind==='image'))
+  const [kind,setKind] = useState(item?.media_type ?? allowedKinds[0])
   const [busy,setBusy] = useState(false)
   const [progress,setProgress] = useState(0)
   const [error,setError] = useState('')
@@ -13,8 +14,8 @@ export function Editor({item,categories,actor,nextOrder,done,cancel}:{item:Media
   function chooseFile(file?:File) {
     if(!file)return
     const family=fileFamily(file.name)
-    if(family==='video' || family==='image')setKind(family)
-    if(family==='audio')setKind(value=>value==='video' || value==='image'?'bgm':value)
+    if((family==='video' || family==='image') && allowedKinds.includes(family))setKind(family)
+    if(family==='audio' && allowedKinds.includes('bgm'))setKind(value=>value==='video' || value==='image'?'bgm':value)
     setTitle(value=>value || file.name.replace(/\.[^.]+$/,'').slice(0,120))
     setError('')
   }
@@ -35,6 +36,21 @@ export function Editor({item,categories,actor,nextOrder,done,cancel}:{item:Media
       else {
         if (!(file instanceof File)) throw new Error('ファイルを選択してください')
         const {ext,mime,checksum}=await inspect(file,kind)
+        if (onLocal) {
+          const url=URL.createObjectURL(file)
+          try {
+            const {duration}=await probe(url,kind)
+            const now=new Date().toISOString()
+            onLocal({
+              ...fields,id,category_id:fields.category_id ? String(fields.category_id) : null,
+              color:String(fields.color),end_action:fields.end_action as Media['end_action'],
+              storage_path:id,thumbnail_path:null,file_name:file.name,mime_type:mime,file_size:file.size,
+              duration,created_by:actor.user_id,created_at:now,updated_at:now,checksum,
+            },url)
+          } catch (e) { URL.revokeObjectURL(url); throw e }
+          done()
+          return
+        }
         const duplicate=await db!.from('media').select('title').eq('checksum',checksum).maybeSingle()
         check(duplicate)
         if (duplicate.data) throw new Error('同じファイルが登録済みです — '+duplicate.data.title)
@@ -70,13 +86,14 @@ export function Editor({item,categories,actor,nextOrder,done,cancel}:{item:Media
     } finally {setBusy(false)}
   }
   return <dialog open className="panel dialog"><form onSubmit={save}>
-    <h2>{item?'メディア編集':'メディア登録'}</h2>
+    <h2>{item?'メディア編集':registration==='visual'?'映像を登録':'曲を登録'}</h2>
+    {onLocal && <p>デモに登録した素材は、このタブでのみ使えます。</p>}
     <fieldset disabled={busy} className="fields">
       <label>表示名<input name="title" required maxLength={120} value={title} onChange={e=>setTitle(e.target.value)}/></label>
-      <label>種別<select value={kind} disabled={!!item} onChange={e=>setKind(e.target.value as Media['media_type'])}>{kinds.map(k=><option key={k} value={k}>{labels[k]}</option>)}</select></label>
-      <label className="wide">{item?'差し替えファイル（任意・50 MBまで）':'ファイル（50 MBまで）'}<input name="file" type="file" required={!item} accept={item ? (kind==='video'?'.mp4,.webm':kind==='image'?'.png,.jpg,.jpeg,.webp':'.mp3,.wav,.m4a') : '.mp3,.wav,.m4a,.mp4,.webm,.png,.jpg,.jpeg,.webp'} onChange={e=>{if(!item)chooseFile(e.target.files?.[0])}}/></label>
+      <label>種別<select value={kind} disabled={!!item} onChange={e=>setKind(e.target.value as Media['media_type'])}>{allowedKinds.map(k=><option key={k} value={k}>{labels[k]}</option>)}</select></label>
+      <label className="wide">{item?'差し替えファイル（任意・50 MBまで）':'ファイル（50 MBまで）'}<input name="file" type="file" required={!item} accept={item ? (kind==='video'?'.mp4,.webm':kind==='image'?'.png,.jpg,.jpeg,.webp':'.mp3,.wav,.m4a') : registration==='audio'?'.mp3,.wav,.m4a':'.mp4,.webm,.png,.jpg,.jpeg,.webp'} onChange={e=>{if(!item)chooseFile(e.target.files?.[0])}}/></label>
       {kind==='video' && <p className="wide">MP4は映像H.264・音声AACを推奨します。</p>}
-      <label>カテゴリ<select name="category" defaultValue={item?.category_id ?? ''}><option value="">未分類</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <label>進行項目<select name="category" defaultValue={item ? item.category_id ?? '' : categories[0]?.id ?? ''}><option value="">未分類</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       <label>表示色<input name="color" type="color" defaultValue={item?.color ?? '#65c5b1'}/></label>
       <label>音量（%）<input name="volume" type="number" min="0" max="100" defaultValue={item?.volume ?? 100} required/></label>
       <label>並び順<input name="order" type="number" defaultValue={item?.sort_order ?? nextOrder} required/></label>

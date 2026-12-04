@@ -248,6 +248,16 @@ async function checkPublicLibrary(browser) {
     }
     assert.equal(fetches,1,'Effect playback reuses the decoded buffer')
     assert.equal(await page.locator('iframe').count(),0)
+    await page.goto('http://127.0.0.1:'+testPort+'/?demo=1')
+    await page.getByRole('button',{name:'＋ 曲を登録',exact:true}).click()
+    await page.locator('input[type=file]').setInputFiles({name:'登録テスト.wav',mimeType:'audio/wav',buffer:wav})
+    await page.getByRole('button',{name:'保存',exact:true}).click()
+    await get('登録テスト').getByText('準備完了').waitFor()
+    await page.getByRole('button',{name:'＋ 映像を登録',exact:true}).click()
+    await page.locator('input[type=file]').setInputFiles({name:'投影テスト.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=','base64')})
+    await page.getByRole('button',{name:'保存',exact:true}).click()
+    await page.getByRole('button',{name:'投影テストを本番出力'}).waitFor()
+    console.log('Passed: demo audio and image registration')
     console.log('Passed: public media, schedule, preloading, load error and three replays with one sound request')
   } finally { await context.close() }
 }

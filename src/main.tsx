@@ -178,6 +178,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const [prepare,setPrepare]=useState(false)
   const [tab,setTab]=useState<Kind|'all'>('all')
   const [reorder,setReorder]=useState(false)
+  const [registration,setRegistration]=useState<'audio'|'visual'>('audio')
   const [edit,setEdit]=useState<Media|null|undefined>(undefined)
   const [admin,setAdmin]=useState(false)
   const [preview,setPreview]=useState<{media:Media;url:string}|null>(null)
@@ -188,6 +189,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const engine=useRef<{mixer:Mixer;output:Output}|null>(null)
   const latest=useRef(shown)
   latest.current=shown
+  const canRegister=demo && !frozen && !prepare
   const canEdit=!!db && !demo && actor.role!=='viewer' && !frozen && !prepare
   const refresh=useCallback(async()=>{
     if(!db || demo)return
@@ -329,7 +331,9 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     <div className="workspace">
       <section className="library panel">
         {reorder ? <Reorder media={shown.media} kind={tab} renderCue={renderCue} done={async()=>{await refresh();setReorder(false)}} cancel={()=>{setReorder(false);void refresh()}}/> : <>
-        <div className="sectionHead"><h2>進行スケジュール</h2>{canEdit && <div className="row">{rows.length>1 && <button onClick={()=>setReorder(true)}>並べ替えモード</button>}<button className="primary" onClick={()=>setEdit(null)}>＋ メディア登録</button></div>}</div>
+        <div className="sectionHead"><h2>進行スケジュール</h2>{(canEdit || canRegister) && <div className="row">{canEdit && rows.length>1 && <button onClick={()=>setReorder(true)}>並べ替えモード</button>}
+          <button className="primary" onClick={()=>{setRegistration('audio');setEdit(null)}}>＋ 曲を登録</button>
+          <button className="primary" onClick={()=>{setRegistration('visual');setEdit(null)}}>＋ 映像を登録</button></div>}</div>
         <nav className="tabs" aria-label="メディア種別">{(['all',...kinds] as const).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>setTab(k)}>{k==='all'?'すべて':labels[k]}</button>)}</nav>
         <div className="schedule-columns" aria-hidden="true"><span>時刻</span><span>プログラム</span><span>音響PC</span><span>映像PC</span></div>
         {[...shown.categories.map(c=>({id:c.id,name:c.name,scheduledTime:c.scheduled_time})),{id:null,name:'未分類',scheduledTime:null}].map(group=>{
@@ -380,7 +384,11 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
       <div className="levels">{(Object.keys(levels) as (keyof typeof levels)[]).map(k=><label key={k}><span>{levelLabels[k]} <b>{levels[k]}%</b></span><input type="range" min={0} max={100} value={levels[k]} onChange={e=>setLevels({...levels,[k]:+e.target.value})}/></label>)}</div>
       <div className="row stops"><button onClick={()=>{mixer?.stop();output?.mute(output.media?.fade_out_ms ?? 500)}}>フェードアウト</button><button className="danger" onClick={()=>{mixer?.stop(0);output?.mute()}}>全音声停止</button><button className="danger" onClick={()=>output?.clear(false)}>映像停止</button><button className="danger solid" onClick={()=>{mixer?.stop(0);output?.clear(false)}}>全停止</button></div>
     </footer>
-    {canEdit && edit!==undefined && <Editor item={edit} actor={actor} categories={shown.categories} nextOrder={shown.media.reduce((top,m)=>Math.max(top,m.sort_order),0)+1} done={warning=>{setEdit(undefined);if(warning)setError(warning);void refresh()}} cancel={()=>setEdit(undefined)}/>}
+    {(canEdit || canRegister) && edit!==undefined && <Editor item={edit} registration={edit?undefined:registration}
+      onLocal={demo ? (media,url)=>{
+        assets.local.set(media.storage_path,url)
+        setLibrary(previous=>({...previous,media:[...previous.media,media]}))
+      } : undefined} actor={actor} categories={shown.categories} nextOrder={shown.media.reduce((top,m)=>Math.max(top,m.sort_order),0)+1} done={warning=>{setEdit(undefined);if(warning)setError(warning);void refresh()}} cancel={()=>setEdit(undefined)}/>}
     {canEdit && admin && <Administration actor={actor} settings={shown.settings} categories={shown.categories} media={shown.media} refresh={()=>void refresh()} close={()=>setAdmin(false)}/>}
     {preview && <Preview {...preview} close={()=>setPreview(null)}/>}
   </main>
