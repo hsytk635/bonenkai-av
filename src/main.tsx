@@ -180,6 +180,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const [tab,setTab]=useState<Kind|'all'>('all')
   const [reorder,setReorder]=useState(false)
   const [moving,setMoving]=useState<Media|null>(null)
+  const [reusing,setReusing]=useState(false)
   const [savingMove,setSavingMove]=useState(false)
   const [registration,setRegistration]=useState<'audio'|'visual'>('audio')
   const [edit,setEdit]=useState<Media|null|undefined>(undefined)
@@ -309,8 +310,10 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
         mixer?.stopMedia(media.id)
         if (output?.media?.id===media.id) output.clear(false)
         const url=assets.local.get(media.storage_path)
-        if (url) URL.revokeObjectURL(url)
-        assets.local.delete(media.storage_path)
+        if (!library.media.some(item=>item.id!==media.id && item.storage_path===media.storage_path)) {
+          if (url) URL.revokeObjectURL(url)
+          assets.local.delete(media.storage_path)
+        }
         setLibrary(previous=>({...previous,media:previous.media.filter(item=>item.id!==media.id)}))
         return
       }
@@ -328,6 +331,19 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     const id=moving.id
     setSavingMove(true)
     await run(async()=>{
+      if (reusing) {
+        if (demo) {
+          setLibrary(previous=>({...previous,media:[...previous.media,{...moving,id:crypto.randomUUID(),category_id:category}]}))
+        } else {
+          const {data,error}=await db!.rpc('reuse_audio_cue',{source_id:id,destination_id:category})
+          if (error?.code==='PGRST202') throw new Error('曲の再利用には共有データベースの更新が必要です。')
+          if (error) throw error
+          if (!data) throw new Error('元の曲が見つからないか、編集権限がありません。')
+          await refresh()
+        }
+        setMoving(null)
+        return
+      }
       if (!demo && category!==moving.category_id) {
         const {error}=await db!.from('media').update({category_id:category}).eq('id',id).select('id').single()
         if (error) throw error
@@ -403,7 +419,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
             <button disabled={!isVisual(m) && !frozen && readiness[m.storage_path]==='読み込み中'} className="cuePlay" aria-label={m.title+'を本番出力'} onClick={()=>play(m)}><span className="playIcon" aria-hidden>{active?'●':'▶'}</span><span className="cueText"><strong>{m.title}</strong></span></button>
             <div className="cueActions">{!isVisual(m) && <span>{frozen?'準備完了':readiness[m.storage_path] ?? '未準備'}</span>}{active && <span className="ok">{m.media_type==='bgm' && mixer?.isPaused?'一時停止':isVisual(m)?signal:'再生中'}</span>}
               <button onClick={()=>void run(async()=>setPreview({media:m,url:await assets.resolve(m)}))}>確認</button>
-              {(canEdit || canRegister) && <><button onClick={()=>setMoving(m)}>移動</button><button className="cue-delete" onClick={()=>deleteCue(m)}>削除</button></>}
+              {(canEdit || canRegister) && <><button onClick={()=>{setReusing(false);setError('');setMoving(m)}}>移動</button>{!isVisual(m) && <button onClick={()=>{setReusing(true);setError('');setMoving(m)}}>再利用</button>}<button className="cue-delete" onClick={()=>deleteCue(m)}>削除</button></>}
               {canEdit && <button onClick={()=>setEdit(m)}>編集</button>}
             </div></article>
         })}</div>
@@ -443,16 +459,16 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
       } : undefined} actor={actor} categories={shown.categories} nextOrder={shown.media.reduce((top,m)=>Math.max(top,m.sort_order),0)+1} done={warning=>{setEdit(undefined);if(warning)setError(warning);void refresh()}} cancel={()=>setEdit(undefined)}/>}
     {(canEdit || canRegister) && moving && <dialog open className="panel dialog">
       <form onSubmit={event=>void moveCue(event)}>
-        <h2>素材を移動</h2>
+        <h2>{reusing?'曲を別の進行項目にも追加':'素材を移動'}</h2>
         <p>{moving.title}</p>
-        <label>移動先<select name="destination" defaultValue={moving.category_id ?? ''} disabled={savingMove}>
+        <label>{reusing?'追加先':'移動先'}<select name="destination" defaultValue={moving.category_id ?? ''} disabled={savingMove}>
           {shown.categories.map(category=><option key={category.id} value={category.id}>
             {categoryDisplay(category).time?.slice(0,5)} {categoryDisplay(category).name}
           </option>)}
           <option value="">未分類</option>
         </select></label>
         {error && <p role="alert">{error}</p>}
-        <div className="row"><button className="primary" disabled={savingMove}>移動する</button>
+        <div className="row"><button className="primary" disabled={savingMove}>{reusing?'追加する':'移動する'}</button>
           <button type="button" disabled={savingMove} onClick={()=>setMoving(null)}>閉じる</button></div>
       </form>
     </dialog>}

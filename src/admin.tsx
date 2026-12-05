@@ -51,7 +51,7 @@ export function Editor({item,categories,actor,nextOrder,done,cancel,registration
           done()
           return
         }
-        const duplicate=await db!.from('media').select('title').eq('checksum',checksum).maybeSingle()
+        const duplicate=await db!.from('media').select('title').eq('checksum',checksum).limit(1).maybeSingle()
         check(duplicate)
         if (duplicate.data) throw new Error('同じファイルが登録済みです — '+duplicate.data.title)
         const local = URL.createObjectURL(file)
@@ -75,8 +75,8 @@ export function Editor({item,categories,actor,nextOrder,done,cancel,registration
         pending.length=0
         if (item) {
           const previous=[item.storage_path,...(item.thumbnail_path?[item.thumbnail_path]:[])]
-          const cleanup=await db!.storage.from(bucket).remove(previous)
-          if (cleanup.error) warning='差し替えは完了しました。旧ファイルの整理が必要です。'
+          try {await removeUnusedFiles(previous)}
+          catch {warning='差し替えは完了しました。旧ファイルの整理が必要です。'}
         }
       }
       done(warning)
@@ -106,9 +106,18 @@ export function Editor({item,categories,actor,nextOrder,done,cancel,registration
     <div className="row"><button className="primary" disabled={busy}>保存</button><button type="button" disabled={busy} onClick={cancel}>閉じる</button></div>
   </form></dialog>
 }
+async function removeUnusedFiles(paths:string[]) {
+  const available:string[]=[]
+  for (const path of paths) {
+    const result=await db!.from('media').select('id').or('storage_path.eq.'+path+',thumbnail_path.eq.'+path).limit(1)
+    check(result)
+    if (!result.data?.length) available.push(path)
+  }
+  if (available.length) check(await db!.storage.from(bucket).remove(available))
+}
 export async function removeMedia(m:Media) {
   check(await db!.from('media').delete().eq('id',m.id).select('id').single())
-  check(await db!.storage.from(bucket).remove([m.storage_path,...(m.thumbnail_path?[m.thumbnail_path]:[])]))
+  await removeUnusedFiles([m.storage_path,...(m.thumbnail_path?[m.thumbnail_path]:[])])
 }
 export function Administration({actor,settings,media,categories,refresh,close}:{actor:Profile;settings:Settings;media:Media[];categories:Category[];refresh:()=>void;close:()=>void}) {
   const admin=actor.role==='admin'

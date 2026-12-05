@@ -240,6 +240,7 @@ export class Assets {
     await this.clear()
     try {
       for (const [i,m] of media.entries()) {
+        if (this.files.has(m.storage_path)) { report(i+1,media.length); continue }
         const source = await this.resolve(m)
         const cache = this.cache ??= await caches.open(this.name)
         const request = new Request(new URL('?offlineAsset='+encodeURIComponent(m.storage_path),location.href))
