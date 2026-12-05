@@ -7,6 +7,8 @@ export class Output {
   private image!: HTMLImageElement
   private stage!: HTMLElement
   private waiting!: HTMLElement
+  private inline: HTMLElement | null = null
+  private frame?: HTMLElement
   private detach?: () => void
   private request = 0
   private watchdog = 0
@@ -16,24 +18,47 @@ export class Output {
   error = ''
   sound = false
   constructor(private mixer: Mixer, private resolve:(m:Media)=>Promise<string>, private standby:()=>Media | undefined, private changed:()=>void) {}
-  get connected() { return !!this.win && !this.win.closed }
+  get connected() { return !!this.inline?.isConnected || (!!this.win && !this.win.closed) }
   open() {
-    if (this.connected) { this.win!.focus(); return }
-    this.win = window.open('','bonenkai-projector','popup,width=960,height=540')
-    if (!this.win) throw new Error('ポップアップを許可してください')
-    const doc = this.win.document
+    if (this.win && !this.win.closed) { this.win.focus(); return }
+    const win = window.open('','bonenkai-projector','popup,width=960,height=540')
+    if (!win) throw new Error('別画面を開けません。映像カードを押すと、この画面で再生できます')
+    if (this.connected) this.clear(false)
+    this.disconnect()
+    this.win = win
+    const doc = win.document
     doc.title = '忘年会 AV / 映像出力'
     doc.documentElement.lang = 'ja'
     doc.body.replaceChildren()
     doc.body.style.cssText = 'margin:0;background:#000;color:#fff;font-family:system-ui;overflow:hidden'
+    this.mount(doc.body)
+    win.addEventListener('keydown', e => {
+      if (e.key === 'f' && !doc.fullscreenElement) this.frame?.querySelector('button')?.click()
+    })
+    this.watchdog = window.setInterval(() => { if (!this.connected) this.disconnect() }, 700)
+    win.addEventListener('pagehide', () => { if (this.win === win) this.disconnect() }, {once:true})
+  }
+  openInline(host:HTMLElement) {
+    if (this.inline === host) return
+    const win=this.win
+    if (this.connected) this.clear(false)
+    this.disconnect()
+    win?.close()
+    this.inline=host
+    this.mount(host)
+  }
+  private mount(host:HTMLElement) {
+    const doc=host.ownerDocument
+    this.frame=doc.createElement('div')
+    this.frame.style.cssText=this.inline?'position:relative;aspect-ratio:16/9;background:#000;color:#fff':'position:fixed;inset:0'
     this.stage = doc.createElement('main')
-    this.stage.style.cssText = 'position:fixed;inset:0;background:black;display:grid;place-items:center'
+    this.stage.style.cssText = 'position:absolute;inset:0;background:black;display:grid;place-items:center'
     const full = doc.createElement('button')
     full.textContent = '全画面にする'
     full.title = '投影と動画再生の準備'
     full.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2;padding:12px;cursor:pointer'
     full.onclick = () => {
-      void this.stage.requestFullscreen().catch(() => { full.style.display = 'none'; this.error = '全画面にできません。投影側で F11 をお試しください'; this.changed() })
+      void this.frame!.requestFullscreen().catch(() => { full.style.display = 'none'; this.error = '全画面にできません。投影側で F11 をお試しください'; this.changed() })
     }
     this.video = doc.createElement('video')
     this.video.playsInline = true
@@ -45,9 +70,10 @@ export class Output {
     this.waiting.textContent = theme
     this.waiting.style.cssText = 'font-size:clamp(24px,5vw,80px);text-align:center;padding:5vw'
     this.stage.append(this.video,this.image,this.waiting)
-    doc.body.append(this.stage,full)
+    this.frame.append(this.stage,full)
+    host.append(this.frame)
     try { this.detach = this.mixer.attach(this.video) }
-    catch (e) { this.win.close(); throw e }
+    catch (e) { this.close(); throw e }
     this.video.onplaying = () => {
       if (!this.media || this.video.paused) return
       window.clearTimeout(this.timeout)
@@ -74,13 +100,8 @@ export class Output {
       else void this.showStandby()
     }
     this.video.onerror = () => { if (this.video.error && this.media?.media_type === 'video') this.fail('動画を開けません。形式、通信、ファイルを確認してください') }
-    this.status = '接続済み'
+    this.status = this.inline ? '画面内で出力' : '接続済み'
     this.error = ''
-    this.win.addEventListener('keydown', e => {
-      if (e.key === 'f' && !doc.fullscreenElement) full.click()
-    })
-    this.watchdog = window.setInterval(() => { if (!this.connected) this.disconnect() }, 700)
-    this.win.addEventListener('pagehide', () => this.disconnect(), {once:true})
     this.changed()
   }
   private disconnect() {
@@ -90,13 +111,16 @@ export class Output {
     this.detach?.()
     this.detach = undefined
     this.win = null
+    this.inline = null
+    this.frame?.remove()
+    this.frame = undefined
     this.media = null
     this.mixer.muteVideo()
     this.status = '切断'
     this.error = '映像出力が切断されました。出力画面を開き直してください'
     this.changed()
   }
-  close() { const win = this.win; this.disconnect(); win?.close() }
+  close() { const win = this.win; if (this.connected) this.clear(false); this.disconnect(); win?.close() }
   clear(waiting:boolean) {
     this.request++
     window.clearTimeout(this.timeout)

@@ -189,6 +189,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const [checked,setChecked]=useState(false)
   const [backup,setBackup]=useState(false)
   const [clock,setClock]=useState(0)
+  const inlineOutput=useRef<HTMLDivElement>(null)
   const canvas=useRef<HTMLCanvasElement>(null)
   const engine=useRef<{mixer:Mixer;output:Output}|null>(null)
   const latest=useRef(shown)
@@ -304,7 +305,11 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
         setClock(v=>v+1)
         return
       }
-      if(isVisual(media)) {void mixer.ctx.resume().catch(e=>setError(message(e)));await output.play(media)}
+      if(isVisual(media)) {
+        if (!output.connected && inlineOutput.current) output.openInline(inlineOutput.current)
+        void mixer.ctx.resume().catch(e=>setError(message(e)))
+        await output.play(media)
+      }
       else {
         try {
           const playback=mixer.play(media,()=>assets.resolve(media),!!frozen)
@@ -441,6 +446,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
       </section>
       <aside className="side">
         <section className="panel monitor"><div className="sectionHead"><h2>映像出力</h2><span className={output?.connected?'ok':'muted'}>{signal}</span></div>
+          <div className="inline-output" ref={inlineOutput}/>
           <canvas ref={canvas} width="480" height="270" aria-label="現在の投影映像"/>
           <p>{output?.media?.title ?? '投影素材なし'}</p>
           <div className="row"><button disabled={!video} onClick={()=>void output?.transport('restart')}>頭出し</button></div>
