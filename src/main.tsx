@@ -406,10 +406,6 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     {demo && <p className="demo">動作確認モード · 進行・素材は仮データです。共有機能は Supabase 設定後に利用できます</p>}
     <div className="statusbar"><span className={audio?'ok':''}>● 音声 {audio?'有効':'未有効'}</span><span className={output?.connected?'ok':''}>● 映像 {signal}</span><span className={online?'ok':'warn'}>● {online?'オンライン':'オフライン'}</span><button onClick={()=>void run(activate)}>音声を有効化</button><button onClick={()=>void run(()=>getEngine().output.open())}>映像出力画面を開く</button></div>
     {(error || output?.error) && <div className="alert" role="alert">{error || output?.error}</div>}
-    {mixer?.current && <section className="panel now-playing" aria-label="BGMプレーヤー">
-      <strong>{mixer.current.title}</strong>
-      <PlaybackTimeline key={mixer.current.id} label="BGMの再生位置" kind="BGM" paused={mixer.isPaused} toggle={()=>void run(async()=>{await mixer.toggleBgm();setClock(v=>v+1)})} position={mixer.position} duration={mixer.duration} seek={seconds=>{mixer.seekBgm(seconds);setClock(v=>v+1)}}/>
-    </section>}
     <div className="workspace">
       <section className="library panel">
         {reorder ? <Reorder media={shown.media} kind={tab} renderCue={renderCue} done={async()=>{await refresh();setReorder(false)}} cancel={()=>{setReorder(false);void refresh()}}/> : <>
@@ -462,10 +458,19 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
         </section>
       </aside>
     </div>
-    <footer className="mixer panel"><div className="mixerHead"><div><h2>オーディオミキサー</h2>{!mixer?.current && <p>BGM 停止中</p>}</div>
+    <footer className="mixer panel"><div className="mixerHead"><div><h2>オーディオミキサー</h2></div>
       <div className="row"><button onClick={()=>setDuck(!(duck??shown.settings.duck))}>ダッキング {(duck??shown.settings.duck)?'ON':'OFF'}</button></div></div>
+      <section className="now-playing" aria-label="BGMプレーヤー">
+        <strong>{mixer?.current?.title ?? 'BGM 停止中'}</strong>
+        <PlaybackTimeline key={mixer?.current?.id} label="BGMの再生位置" kind="BGM"
+          paused={mixer?.isPaused ?? true} toggle={()=>void run(async()=>{await mixer?.toggleBgm();setClock(v=>v+1)})}
+          position={mixer?.position ?? 0} duration={mixer?.duration ?? 0}
+          seek={seconds=>{mixer?.seekBgm(seconds);setClock(v=>v+1)}}/>
+      </section>
+      <div className="mixer-controls">
       <div className="levels">{(Object.keys(levels) as (keyof typeof levels)[]).map(k=><label key={k}><span>{levelLabels[k]} <b>{levels[k]}%</b></span><input type="range" min={0} max={100} value={levels[k]} onChange={e=>setLevels({...levels,[k]:+e.target.value})}/></label>)}</div>
       <div className="row stops"><button onClick={()=>{mixer?.stop();output?.mute(output.media?.fade_out_ms ?? 500)}}>フェードアウト</button><button className="danger" onClick={()=>{mixer?.stop(0);output?.mute()}}>全音声停止</button><button className="danger" onClick={()=>output?.clear(false)}>映像停止</button><button className="danger solid" onClick={()=>{mixer?.stop(0);output?.clear(false)}}>全停止</button></div>
+      </div>
     </footer>
     {(canEdit || canRegister) && edit!==undefined && <Editor item={edit} registration={edit?undefined:registration}
       onLocal={demo ? (media,url)=>{
