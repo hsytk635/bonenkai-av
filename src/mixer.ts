@@ -11,7 +11,7 @@ export class Mixer {
   readonly buses = { bgm:this.ctx.createGain(), entrance:this.ctx.createGain(), effect:this.ctx.createGain(), video:this.ctx.createGain() }
   readonly voices = new Set<Voice>()
   private buffers = new Map<string, Promise<AudioBuffer>>()
-  private lastEffect = new Map<string,number>()
+  private pending = new Map<string,symbol>()
   private bgmRequest = 0
   private generation = 0
   private bgm: Track | null = null
@@ -135,20 +135,27 @@ export class Mixer {
     this.bgm?.player.pause()
     this.bgm = null
   }
+  isActive(id:string) {
+    return this.pending.has(id) || this.bgm?.media.id===id ||
+      Array.from(this.voices).some(voice=>voice.media.id===id && !voice.stopping)
+  }
   async play(media:Media, resolve:() => Promise<string>, staged=false) {
+    const token=Symbol()
+    this.pending.set(media.id,token)
+    const current=()=>this.pending.get(media.id)===token
+    try { await this.startPlayback(media,resolve,staged,current) }
+    catch (error) { if (current()) throw error }
+    finally { if (current()) this.pending.delete(media.id) }
+  }
+  private async startPlayback(media:Media, resolve:()=>Promise<string>, staged:boolean, current:()=>boolean) {
     const gen = this.generation
     const request = media.media_type === 'bgm' ? ++this.bgmRequest : 0
-    if (media.media_type === 'effect') {
-      const now = performance.now()
-      if (now - (this.lastEffect.get(media.id) ?? -Infinity) < 140) return
-      this.lastEffect.set(media.id, now)
-    }
     const activation = this.ctx.state==='running' ? Promise.resolve() : this.ctx.resume()
     void activation.catch(()=>{})
     if (request) {
       const track = await this.prepareBgm(media,resolve,staged)
       await activation
-      if (gen !== this.generation || request !== this.bgmRequest) return
+      if (!current() || gen !== this.generation || request !== this.bgmRequest) return
       this.finishBgm()
       this.bgm = track
       track.media = media
@@ -168,7 +175,7 @@ export class Mixer {
     }
     const buffer = await (this.buffers.get(media.storage_path) ?? this.preload(media,resolve))
     await activation
-    if (gen !== this.generation || this.voices.size >= 32) return
+    if (!current() || gen !== this.generation || this.voices.size >= 32) return
     this.start(media,buffer,0)
   }
   private start(media:Media, buffer:AudioBuffer, offset:number, fadeIn = media.fade_in_ms) {
@@ -197,10 +204,12 @@ export class Mixer {
     voice.source.stop(this.ctx.currentTime + Math.max(5,ms)/1000)
   }
   stopMedia(id:string) {
+    this.pending.delete(id)
     if (this.bgm?.media.id===id) this.finishBgm()
     for (const voice of this.voices) if (voice.media.id===id) this.end(voice,0)
   }
   stop(ms?:number) {
+    this.pending.clear()
     this.generation++
     const track = this.bgm
     if (track) {

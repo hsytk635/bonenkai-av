@@ -288,13 +288,28 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     const {mixer}=getEngine()
     await mixer.ctx.resume();setClock(v=>v+1)
   }
+  function cueActive(media:Media) {
+    const mixer=engine.current?.mixer
+    const output=engine.current?.output
+    if (isVisual(media)) return output?.media?.id===media.id &&
+      !(media.media_type==='video' && output.video.ended)
+    return mixer?.isActive(media.id) ?? false
+  }
   function play(media:Media) {
     void run(async()=>{
       const {mixer,output}=getEngine()
+      if (cueActive(media)) {
+        if (isVisual(media)) output.clear(false)
+        else mixer.stopMedia(media.id)
+        setClock(v=>v+1)
+        return
+      }
       if(isVisual(media)) {void mixer.ctx.resume().catch(e=>setError(message(e)));await output.play(media)}
       else {
         try {
-          await mixer.play(media,()=>assets.resolve(media),!!frozen)
+          const playback=mixer.play(media,()=>assets.resolve(media),!!frozen)
+          setClock(v=>v+1)
+          await playback
           setReadiness(values=>({...values,[media.storage_path]:'準備完了'}))
         } catch (e) {
           setReadiness(values=>({...values,[media.storage_path]:'読み込み失敗'}))
@@ -414,9 +429,9 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
             return <div className={'cue-lane '+(visual?'visual-lane':'audio-lane')} key={String(visual)} aria-label={visual?'映像PC':'音響PC'}>
             {lane.length===0 && <span className="lane-empty" aria-label="登録素材なし">—</span>}
             {lane.map(m=>{
-          const active=output?.media?.id===m.id || mixer?.current?.id===m.id || Array.from(mixer?.voices ?? []).some(v=>v.media.id===m.id)
+          const active=cueActive(m)
           return <article className={'cue'+(active?' active':'')} key={m.id} style={{'--cue':m.color} as CSSProperties}>
-            <button disabled={!isVisual(m) && !frozen && readiness[m.storage_path]==='読み込み中'} className="cuePlay" aria-label={m.title+'を本番出力'} onClick={()=>play(m)}><span className="playIcon" aria-hidden>{active?'●':'▶'}</span><span className="cueText"><strong>{m.title}</strong></span></button>
+            <button disabled={!isVisual(m) && !frozen && readiness[m.storage_path]==='読み込み中'} className="cuePlay" aria-label={m.title+'を本番出力'} aria-pressed={active} title={active?'停止':'先頭から再生'} onClick={()=>play(m)}><span className="playIcon" aria-hidden>{active?'■':'▶'}</span><span className="cueText"><strong>{m.title}</strong></span></button>
             <div className="cueActions">{!isVisual(m) && <span>{frozen?'準備完了':readiness[m.storage_path] ?? '未準備'}</span>}{active && <span className="ok">{m.media_type==='bgm' && mixer?.isPaused?'一時停止':isVisual(m)?signal:'再生中'}</span>}
               <button onClick={()=>void run(async()=>setPreview({media:m,url:await assets.resolve(m)}))}>確認</button>
               {(canEdit || canRegister) && <><button onClick={()=>{setReusing(false);setError('');setMoving(m)}}>移動</button>{!isVisual(m) && <button onClick={()=>{setReusing(true);setError('');setMoving(m)}}>再利用</button>}<button className="cue-delete" onClick={()=>deleteCue(m)}>削除</button></>}
