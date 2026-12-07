@@ -509,6 +509,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
         <div className="schedule-columns" aria-hidden="true"><span>時刻</span><span>プログラム</span><span>音響PC</span><span>映像PC</span></div>
         {[...categories.map(c=>({id:c.id,name:categoryDisplay(c).name,scheduledTime:categoryDisplay(c).time})),{id:null,name:'未分類',scheduledTime:null}].map(group=>{
           const cues=rows.filter(m=>(shown.categories.some(c=>c.id===m.category_id)?m.category_id:null)===group.id)
+          if(group.id===null && !cues.length && !cueDrag.source)return null
           if(!cues.length && !(canEdit || canRegister) && (tab!=='all' || group.id===null))return null
           return <section className="schedule-step" key={group.id ?? 'uncategorized'}>
           <div className="schedule-time">{group.scheduledTime ? <time>{group.scheduledTime.slice(0,5)}</time> : <span>—</span>}</div>
