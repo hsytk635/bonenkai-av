@@ -7,6 +7,7 @@ import { demoCategories, makeDemo } from './demo'
 import { Mixer } from './mixer'
 import { Output } from './output'
 import { orderCue, useCueDrag, type CueDrop } from './cue-drag'
+import { accessCode } from './access-link'
 import { categoryDisplay, defaults, isVisual, kinds, labels, message, theme, time, type Category, type Kind, type Media, type Profile } from './model'
 import './style.css'
 type Library = Awaited<ReturnType<typeof loadLibrary>>
@@ -15,7 +16,7 @@ const demoUser:Profile={user_id:'demo',display_name:'動作確認',role:'viewer'
 const levelsDefault={bgm:40,entrance:75,effect:75,video:75,master:70}
 const levelLabels={bgm:'BGM',entrance:'登場曲',effect:'効果音',video:'動画',master:'マスター'}
 
-function SignIn({session,passwordSetup,onDone}:{session:Session|null;passwordSetup:boolean;onDone:()=>void}) {
+function SignIn({session,passwordSetup,onDone,embedded=false}:{session:Session|null;passwordSetup:boolean;onDone:()=>void;embedded?:boolean}) {
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   async function submit(e:FormEvent<HTMLFormElement>) {
@@ -30,13 +31,36 @@ function SignIn({session,passwordSetup,onDone}:{session:Session|null;passwordSet
     } catch (e) {setError(message(e))}
     finally {setBusy(false)}
   }
-  return <main className="login"><div className="panel login-card"><span className="eyebrow">2026.12.17 · 広島東支部 南③地区会</span><h1>忘年会 AVコントローラー</h1><p>{theme}</p>
-    <form onSubmit={submit}>
+  const form=<form onSubmit={submit}>
       {!passwordSetup && <label>メールアドレス<input name="email" type="email" autoComplete="username" required/></label>}
       <label>{passwordSetup?'新しいパスワード（8文字以上）':'パスワード'}<input name="password" type="password" autoComplete={passwordSetup?'new-password':'current-password'} minLength={passwordSetup?8:1} required/></label>
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>{passwordSetup?'パスワードを設定':'ログイン'}</button>
-    </form></div></main>
+    </form>
+  if(embedded)return form
+  return <main className="login"><div className="panel login-card"><span className="eyebrow">2026.12.17 · 広島東支部 南③地区会</span><h1>忘年会 AVコントローラー</h1><p>{theme}</p>{form}</div></main>
+}
+function CommitteeEntry({error,onOpen,onAccount}:{error:string;onOpen:(code:string)=>void;onAccount:()=>void}) {
+  const [validation,setValidation]=useState('')
+  return <main className="login"><div className="panel login-card committee-entry">
+    <span className="eyebrow">2026.12.17 · 広島東支部 南③地区会</span>
+    <h1>忘年会 AVコントローラー</h1>
+    <h2>実行委員専用リンクで開く</h2>
+    <p>メールアドレス・パスワードの設定は不要です。受け取った専用リンクを開くと、そのまま操作画面へ進めます。</p>
+    <form onSubmit={event=>{
+      event.preventDefault();setValidation('')
+      try {
+        const code=accessCode(String(new FormData(event.currentTarget).get('accessLink') ?? ''),location.href)
+        event.currentTarget.reset();onOpen(code)
+      } catch(e) {setValidation(message(e))}
+    }}>
+      <label>専用リンクを貼り付けて開く<input name="accessLink" type="password" autoComplete="off" spellCheck={false} placeholder="受け取ったリンクをそのまま貼り付け" required/></label>
+      {(validation || error) && <p role="alert">{validation || error}</p>}
+      <button className="primary">操作画面へ進む</button>
+    </form>
+    <p className="entry-note">専用リンクが分からない場合は、発行した担当者に確認してください。リンクには編集権限が含まれるため、公開しないでください。</p>
+    <details><summary>アカウントを設定済みの方</summary><SignIn session={null} passwordSetup={false} onDone={onAccount} embedded/></details>
+  </div></main>
 }
 function Gate() {
   const [session,setSession]=useState<Session|null>(null)
@@ -46,6 +70,7 @@ function Gate() {
   const [setup,setSetup]=useState(inviteSetup)
   const [link,setLink]=useState(sharedLinkCode)
   const [linkStatus,setLinkStatus]=useState('')
+  const [linkAttempt,setLinkAttempt]=useState(0)
   useEffect(()=>{
     if (!db) return
     const {data}=db.auth.onAuthStateChange((event,s)=>{
@@ -59,6 +84,7 @@ function Gate() {
   },[loading,session,link])
   useEffect(()=>{
     if (!db || !link || loading) return
+    setLinkStatus('')
     let cancelled=false
     async function openSharedLink() {
       await openSharedSession(link!)
@@ -66,7 +92,7 @@ function Gate() {
     }
     void openSharedLink().catch(e=>{if(!cancelled)setLinkStatus(message(e))})
     return ()=>{cancelled=true}
-  },[link,loading])
+  },[link,loading,linkAttempt])
   const userId=session?.user.id
   useEffect(()=>{
     if (!userId) {setMember(null);return}
@@ -76,8 +102,9 @@ function Gate() {
   },[userId])
   if (!db) return <PublicBoard/>
   if (loading) return <p className="loading">認証を確認しています…</p>
-  if (link) return <main className="login"><div className="panel login-card"><h1>忘年会 AVコントローラー</h1><p role={linkStatus?'alert':'status'}>{linkStatus || '共有ライブラリに接続しています…'}</p></div></main>
-  if (!session || setup) return <SignIn session={session} passwordSetup={setup && !!session} onDone={()=>setSetup(false)}/>
+  if (link && !linkStatus) return <main className="login"><div className="panel login-card"><h1>忘年会 AVコントローラー</h1><p role="status">共有ライブラリに接続しています…</p></div></main>
+  if (setup) return <SignIn session={session} passwordSetup={!!session} onDone={()=>setSetup(false)}/>
+  if (!session || linkStatus) return <CommitteeEntry error={linkStatus} onOpen={code=>{setLinkStatus('');setLink(code);setLinkAttempt(n=>n+1)}} onAccount={()=>{forgetSharedLink();setLink(null);setLinkStatus('')}}/>
   if (!member || member.user_id!==userId) return <main className="login"><div className="panel login-card"><p>{error || 'メンバー権限を確認しています…'}</p><button onClick={()=>void (forgetSharedLink(),db!.auth.signOut({scope:'local'}))}>ログアウト</button></div></main>
   return <Board key={member.user_id} actor={member} onSignOut={async()=>{forgetSharedLink();return db!.auth.signOut({scope:'local'})}}/>
 }
