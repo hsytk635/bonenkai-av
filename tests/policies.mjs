@@ -44,6 +44,29 @@ try {
   await assert.rejects(db.query("select public.manage_member($1,'viewer')",[admin]))
   assert.equal((await db.query('delete from storage.objects returning name')).rows.length,0)
   await db.exec("update public.media set title='Desk bell'")
+  // Reproduce the production replacement failure before the new grant.
+  const replacementColumns=['storage_path','thumbnail_path','file_name','mime_type','file_size','duration','checksum']
+  for (const field of replacementColumns) {
+    await assert.rejects(db.query(`update public.media set ${field}=${field} where id=$1`,[item]),{code:'42501'})
+  }
+  await db.exec('reset role')
+  const replacementMigration=await readFile(new URL('../supabase/migrations/202612070001_media_replacement.sql',import.meta.url),'utf8')
+  await db.exec(replacementMigration)
+  await db.exec(replacementMigration) // Safe to reapply to an existing deployment.
+  await assume('authenticated',editor)
+  await db.exec('begin')
+  const replacementPath=dir+'/original.mp3'
+  await db.query("insert into storage.objects values ('av-media',$1)",[replacementPath])
+  const replaced=await db.query(`update public.media set storage_path=$2,thumbnail_path=null,
+    file_name='Replacement.mp3',mime_type='audio/mpeg',file_size=2048,duration=5,checksum=repeat('c',64)
+    where id=$1 returning id,storage_path,file_name,created_by`,[item,replacementPath])
+  assert.deepEqual(replaced.rows,[{id:item,storage_path:replacementPath,file_name:'Replacement.mp3',created_by:editor}])
+  assert.equal((await db.query('delete from storage.objects where name=$1 returning name',[replacementPath])).rows.length,0)
+  assert.equal((await db.query('delete from storage.objects where name=$1 returning name',[dir+'/original.m4a'])).rows.length,1)
+  await db.exec('rollback')
+  for (const field of ['id','created_by','created_at','updated_at']) {
+    await assert.rejects(db.query(`update public.media set ${field}=${field} where id=$1`,[item]),{code:'42501'})
+  }
   await db.query("insert into public.media(id,title,media_type,storage_path,file_name,mime_type,file_size,checksum,sort_order) values ($1,'Video','video',$2,'Video.mp4','video/mp4',1024,repeat('b',64),1)",[second,editor+'/'+second+'/original.mp4'])
   await assert.rejects(db.query('select public.reorder_media($1::uuid[],$2::uuid[])',[[item,second],[item,item]]),{code:'22023'})
   await db.query('select public.reorder_media($1::uuid[],$2::uuid[])',[[item,second],[second,item]])
@@ -59,15 +82,24 @@ try {
   assert.equal(await count('storage.objects'),1)
   assert.equal((await db.query('select public.reuse_audio_cue($1,null) as id',[reused])).rows[0].id,null)
   assert.equal((await db.query("update public.media set title='blocked' returning title")).rows.length,0)
+  for (const field of replacementColumns) {
+    assert.equal((await db.query(`update public.media set ${field}=${field} returning id`)).rows.length,0,'Viewer cannot replace '+field)
+  }
   assert.equal((await db.query('delete from public.media returning id')).rows.length,0)
   await assert.rejects(db.query("insert into storage.objects values ('av-media','invalid')"))
   await assume('authenticated',admin)
+  for (const field of replacementColumns) {
+    assert.equal((await db.query(`update public.media set ${field}=${field} returning id`)).rows.length,1,'Admin can replace '+field)
+  }
   await db.query("select public.manage_member($1,'editor')",[viewer])
   await assert.rejects(db.query("select public.manage_member($1,'viewer')",[admin]))
   await db.query('select public.manage_member($1,null)',[viewer])
   await assume('authenticated',viewer)
   assert.equal(await count('public.media'),0)
   assert.equal(await count('storage.objects'),0)
+  assert.equal((await db.query('update public.media set file_name=file_name returning id')).rows.length,0,'Revoked member cannot replace files')
+  await assume('anon')
+  await assert.rejects(db.query('update public.media set file_name=file_name'),{code:'42501'})
   await assume('authenticated',editor)
   await db.exec('delete from public.media')
   assert.equal((await db.query('delete from storage.objects returning name')).rows.length,1)
