@@ -151,3 +151,5 @@ button.transport-toggle{min-width:5.5rem;min-height:44px;white-space:nowrap}
 
 .inline-output:not(:empty){margin:.55rem 0;overflow:hidden;border-radius:7px}
 .inline-output:not(:empty)+canvas{display:none}
+
+.schedule-step h3 .schedule-edit{display:block;margin-top:.4rem;font-size:.8rem;padding:.2rem .45rem}

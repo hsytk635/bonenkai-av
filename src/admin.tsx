@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
-import { bucket, db, fileFamily, inspect, probe, upload } from './data'
+import { bucket, db, fileFamily, inspect, probe, saveScheduleCategory, upload } from './data'
 import { categoryDisplay, isVisual, kinds, labels, message, type Category, type Media, type Profile, type Settings } from './model'
 const roles = {admin:'管理者',editor:'編集者',viewer:'閲覧者'}
 export {roles}
@@ -158,8 +158,8 @@ export function Administration({actor,settings,media,categories,refresh,close}:{
     </>}
     <h3>進行項目（カテゴリ）</h3>
     <select aria-label="編集するカテゴリ" value={category?.id ?? ''} onChange={e=>setCategory(categories.find(c=>c.id===e.target.value) ?? null)}><option value="">新規カテゴリ</option>{categories.map(c=><option key={c.id} value={c.id}>{categoryDisplay(c).time?.slice(0,5)} {categoryDisplay(c).name}</option>)}</select>
-    <form className="row" key={category?.id ?? 'new'} onSubmit={e=>{const f=values(e);void run(async()=>{const scheduled=f.get('scheduledTime');const data={name:f.get('name'),color:f.get('color'),sort_order:Number(f.get('order')),...(scheduled || category?.scheduled_time ? {scheduled_time:scheduled || null} : {})};check(category?await db!.from('categories').update(data).eq('id',category.id).select('id').single():await db!.from('categories').insert(data));setCategory(null)})}}>
-      <input name="name" aria-label="カテゴリ名" placeholder="カテゴリ名" defaultValue={category?.name} maxLength={120} required/><input type="color" name="color" aria-label="カテゴリ色" defaultValue={category?.color ?? '#65c5b1'}/><input type="number" name="order" aria-label="カテゴリ並び順" defaultValue={category?.sort_order ?? 0} required/><input type="time" name="scheduledTime" aria-label="開始時刻（任意）" defaultValue={category?.scheduled_time?.slice(0,5) ?? ''}/><button>カテゴリを保存</button>
+    <form className="row" key={category?.id ?? 'new'} onSubmit={e=>{const f=values(e);void run(async()=>{await saveScheduleCategory(category,f,String(f.get('color')));setCategory(null)})}}>
+      <input name="name" aria-label="カテゴリ名" placeholder="カテゴリ名" defaultValue={category ? categoryDisplay(category).name : ''} maxLength={114} required/><input type="color" name="color" aria-label="カテゴリ色" defaultValue={category?.color ?? '#65c5b1'}/><input type="number" name="order" aria-label="カテゴリ並び順" defaultValue={category?.sort_order ?? 0} required/><input type="time" name="scheduledTime" aria-label="開始時刻（任意）" defaultValue={category ? categoryDisplay(category).time?.slice(0,5) ?? '' : ''}/><button>カテゴリを保存</button>
       {category && <button type="button" className="danger" onClick={()=>{if(confirm('カテゴリを削除しますか？ メディアは未分類になります。'))void run(async()=>{check(await db!.from('categories').delete().eq('id',category.id).select('id').single());setCategory(null)})}}>削除</button>}
     </form>
     </fieldset><p role="status">{status}</p><button disabled={busy} onClick={close}>閉じる</button>

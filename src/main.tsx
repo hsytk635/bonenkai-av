@@ -2,11 +2,11 @@ import { createRoot } from 'react-dom/client'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Administration, Editor, Reorder, removeMedia, roles } from './admin'
-import { Assets, db, inviteSetup, loadLibrary, installSchedule, loadPublicLibrary, probe, profile, signed, sharedLinkCode, openSharedSession, forgetSharedLink } from './data'
+import { Assets, db, inviteSetup, loadLibrary, installSchedule, saveScheduleCategory, loadPublicLibrary, probe, profile, signed, sharedLinkCode, openSharedSession, forgetSharedLink } from './data'
 import { demoCategories, makeDemo } from './demo'
 import { Mixer } from './mixer'
 import { Output } from './output'
-import { categoryDisplay, defaults, isVisual, kinds, labels, message, theme, time, type Kind, type Media, type Profile } from './model'
+import { categoryDisplay, defaults, isVisual, kinds, labels, message, theme, time, type Category, type Kind, type Media, type Profile } from './model'
 import './style.css'
 type Library = Awaited<ReturnType<typeof loadLibrary>>
 const empty:Library = {media:[],categories:[],settings:defaults}
@@ -180,6 +180,9 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const [tab,setTab]=useState<Kind|'all'>('all')
   const [reorder,setReorder]=useState(false)
   const [moving,setMoving]=useState<Media|null>(null)
+  const [scheduleEdit,setScheduleEdit]=useState<Category|null|undefined>(undefined)
+  const [scheduleBusy,setScheduleBusy]=useState(false)
+  const [scheduleError,setScheduleError]=useState('')
   const [reusing,setReusing]=useState(false)
   const [savingMove,setSavingMove]=useState(false)
   const [registration,setRegistration]=useState<'audio'|'visual'>('audio')
@@ -374,9 +377,26 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     })
     setSavingMove(false)
   }
+  async function saveSchedule(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (scheduleEdit===undefined || scheduleBusy) return
+    const form=new FormData(event.currentTarget)
+    setScheduleBusy(true)
+    setScheduleError('')
+    try {
+      await saveScheduleCategory(scheduleEdit,form,scheduleEdit?.color ?? '#ffca50')
+      await refresh()
+      setScheduleEdit(undefined)
+    } catch (error) { setScheduleError(message(error)) }
+    finally { setScheduleBusy(false) }
+  }
+  function editSchedule(category:Category|null) {
+    setScheduleError('')
+    setScheduleEdit(category)
+  }
   async function stage() {
     const {mixer}=getEngine()
-    if(edit!==undefined || admin || preview || reorder || moving)throw new Error('編集やプレビューを閉じてから準備してください')
+    if(edit!==undefined || admin || preview || reorder || moving || scheduleEdit!==undefined)throw new Error('編集やプレビューを閉じてから準備してください')
     if(!shown.media.length)throw new Error('ライブラリに素材を登録してください')
     setPrepare(true);setReady(false);setStatus('事前読み込みを開始…')
     try {
@@ -414,7 +434,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     <div className="workspace">
       <section className="library panel">
         {reorder ? <Reorder media={shown.media} kind={tab} renderCue={renderCue} done={async()=>{await refresh();setReorder(false)}} cancel={()=>{setReorder(false);void refresh()}}/> : <>
-        <div className="sectionHead"><h2>進行スケジュール</h2>{(canEdit || canRegister) && <div className="row">{canEdit && rows.length>1 && <button onClick={()=>setReorder(true)}>並べ替えモード</button>}
+        <div className="sectionHead"><h2>進行スケジュール</h2>{canEdit && <button onClick={()=>editSchedule(null)}>＋ 進行項目を追加</button>}{(canEdit || canRegister) && <div className="row">{canEdit && rows.length>1 && <button onClick={()=>setReorder(true)}>並べ替えモード</button>}
           <button className="primary" onClick={()=>{setRegistration('audio');setEdit(null)}}>＋ 曲を登録</button>
           <button className="primary" onClick={()=>{setRegistration('visual');setEdit(null)}}>＋ 映像を登録</button></div>}</div>
         <nav className="tabs" aria-label="メディア種別">{(['all',...kinds] as const).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>setTab(k)}>{k==='all'?'すべて':labels[k]}</button>)}</nav>
@@ -424,7 +444,11 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
           if(!cues.length && (tab!=='all' || group.id===null))return null
           return <section className="schedule-step" key={group.id ?? 'uncategorized'}>
           <div className="schedule-time">{group.scheduledTime ? <time>{group.scheduledTime.slice(0,5)}</time> : <span>—</span>}</div>
-          <h3>{group.name}</h3>
+          <h3>{group.name}{canEdit && shown.categories.some(category=>category.id===group.id) &&
+            <button className="schedule-edit" type="button" aria-label={group.name+'の時刻・項目を編集'} onClick={()=>{
+              const category=shown.categories.find(item=>item.id===group.id)
+              if(category)editSchedule(category)
+            }}>時刻・項目を編集</button>}</h3>
           {([false,true] as const).map(visual=>{
             const lane=cues.filter(m=>isVisual(m)===visual)
             return <div className={'cue-lane '+(visual?'visual-lane':'audio-lane')} key={String(visual)} aria-label={visual?'映像PC':'音響PC'}>
@@ -496,6 +520,20 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
         {error && <p role="alert">{error}</p>}
         <div className="row"><button className="primary" disabled={savingMove}>{reusing?'追加する':'移動する'}</button>
           <button type="button" disabled={savingMove} onClick={()=>setMoving(null)}>閉じる</button></div>
+      </form>
+    </dialog>}
+    {canEdit && scheduleEdit!==undefined && <dialog open className="panel dialog">
+      <form onSubmit={event=>void saveSchedule(event)}>
+        <h2>{scheduleEdit?'進行項目を編集':'進行項目を追加'}</h2>
+        <fieldset className="fields" disabled={scheduleBusy}>
+          <label className="wide">進行項目名<input name="name" defaultValue={scheduleEdit ? categoryDisplay(scheduleEdit).name : ''} required maxLength={114}/></label>
+          <label>開始時刻<input name="scheduledTime" type="time" defaultValue={scheduleEdit ? categoryDisplay(scheduleEdit).time?.slice(0,5) ?? '' : ''}/></label>
+          <label>表示順<input name="order" type="number" step={1} defaultValue={scheduleEdit?.sort_order ?? shown.categories.reduce((top,category)=>Math.max(top,category.sort_order),-1)+1} required/></label>
+        </fieldset>
+        <p>表示順の数字が小さい項目から並びます。</p>
+        {scheduleError && <p role="alert">{scheduleError}</p>}
+        <div className="row"><button className="primary" disabled={scheduleBusy}>保存</button>
+          <button type="button" disabled={scheduleBusy} onClick={()=>setScheduleEdit(undefined)}>閉じる</button></div>
       </form>
     </dialog>}
     {canEdit && admin && <Administration actor={actor} settings={shown.settings} categories={shown.categories} media={shown.media} refresh={()=>void refresh()} close={()=>setAdmin(false)}/>}

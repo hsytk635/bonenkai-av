@@ -98,6 +98,23 @@ export async function loadPublicLibrary() {
     settings:{...defaults,...catalog.settings},
   }
 }
+export async function saveScheduleCategory(category:Category|null, form:FormData, color:string) {
+  const scheduled=String(form.get('scheduledTime') ?? '')
+  const title=String(form.get('name') ?? '').trim()
+  if (!title || title.length+(scheduled ? 6 : 0)>120) throw new Error('進行項目名を確認してください')
+  if (scheduled && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(scheduled)) throw new Error('開始時刻を確認してください')
+  const data={
+    name:scheduled ? scheduled+' '+title : title,
+    sort_order:Number(form.get('order')),
+    color,
+    ...(category?.scheduled_time ? {scheduled_time:null} : {}),
+  }
+  const {error}=await (category
+    ? db!.from('categories').update(data).eq('id',category.id).select('id').single()
+    : db!.from('categories').insert(data))
+  if (error?.code==='23505') throw new Error('同じ時刻・項目名が登録済みです')
+  if (error) throw error
+}
 export async function installSchedule() {
   const categories = scheduleTemplate.map(([time,name],sort_order)=>({
     name:time+' '+name,sort_order,color:'#ffca50',
