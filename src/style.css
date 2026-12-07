@@ -153,3 +153,12 @@ button.transport-toggle{min-width:5.5rem;min-height:44px;white-space:nowrap}
 .inline-output:not(:empty)+canvas{display:none}
 
 .schedule-step h3 .schedule-edit{display:block;margin-top:.4rem;font-size:.8rem;padding:.2rem .45rem}
+
+.cue-move-help,.cue-move-status{font-size:.85rem;margin:.4rem 0}
+.cue-lane{min-height:44px}
+.cue-lane .cueActions button.cue-move-handle{touch-action:none;user-select:none;cursor:grab;min-width:44px;min-height:44px;font-size:1.3rem;color:var(--accent)}
+.cue-lane .cueActions button.cue-move-handle:active{cursor:grabbing}
+.cue-lane .cue.cue-dragging{opacity:.45}
+.cue-lane.cue-drop-lane{outline:2px dashed #ffca50;outline-offset:3px;border-radius:6px}
+.cue-lane .cue.cue-drop-before{border-top:4px solid #ffca50}
+.cue-drop-end{padding:.4rem;border-top:3px solid #ffca50;color:#ffca50;font-size:.85rem}

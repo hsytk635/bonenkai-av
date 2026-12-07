@@ -10,6 +10,7 @@ export class Output {
   private inline: HTMLElement | null = null
   private frame?: HTMLElement
   private detach?: () => void
+  private detachFullscreen?: () => void
   private request = 0
   private watchdog = 0
   private timeout = 0
@@ -56,9 +57,12 @@ export class Output {
     const full = doc.createElement('button')
     full.textContent = '全画面にする'
     full.title = '投影と動画再生の準備'
-    full.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2;padding:12px;cursor:pointer'
+    full.style.cssText = 'position:absolute;right:16px;bottom:16px;z-index:2;padding:12px;cursor:pointer'
+    const updateFullscreen=()=>{full.hidden=doc.fullscreenElement===this.frame}
+    doc.addEventListener('fullscreenchange',updateFullscreen)
+    this.detachFullscreen=()=>doc.removeEventListener('fullscreenchange',updateFullscreen)
     full.onclick = () => {
-      void this.frame!.requestFullscreen().catch(() => { full.style.display = 'none'; this.error = '全画面にできません。投影側で F11 をお試しください'; this.changed() })
+      void this.frame!.requestFullscreen().then(()=>{updateFullscreen();this.error='';this.changed()}).catch(() => { updateFullscreen(); this.error = '全画面にできません。映像出力画面で「全画面にする」をもう一度押してください'; this.changed() })
     }
     this.video = doc.createElement('video')
     this.video.playsInline = true
@@ -110,6 +114,8 @@ export class Output {
     window.clearTimeout(this.timeout)
     this.detach?.()
     this.detach = undefined
+    this.detachFullscreen?.()
+    this.detachFullscreen = undefined
     this.win = null
     this.inline = null
     this.frame?.remove()

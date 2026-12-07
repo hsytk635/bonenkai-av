@@ -6,6 +6,7 @@ import { Assets, db, inviteSetup, loadLibrary, installSchedule, saveScheduleCate
 import { demoCategories, makeDemo } from './demo'
 import { Mixer } from './mixer'
 import { Output } from './output'
+import { orderCue, useCueDrag, type CueDrop } from './cue-drag'
 import { categoryDisplay, defaults, isVisual, kinds, labels, message, theme, time, type Category, type Kind, type Media, type Profile } from './model'
 import './style.css'
 type Library = Awaited<ReturnType<typeof loadLibrary>>
@@ -185,6 +186,8 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const [scheduleError,setScheduleError]=useState('')
   const [reusing,setReusing]=useState(false)
   const [savingMove,setSavingMove]=useState(false)
+  const moveBusy=useRef(false)
+  const [moveStatus,setMoveStatus]=useState('')
   const [registration,setRegistration]=useState<'audio'|'visual'>('audio')
   const [edit,setEdit]=useState<Media|null|undefined>(undefined)
   const [admin,setAdmin]=useState(false)
@@ -203,6 +206,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     if(!db || demo)return
     try {
       const current=await loadLibrary()
+      if(moveBusy.current)return
       if (!current.categories.length && actor.role!=='viewer' && !scheduleAttempted.current) {
         scheduleAttempted.current=true
         try {
@@ -327,6 +331,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     })
   }
   function deleteCue(media:Media) {
+    if(moveBusy.current)return
     if (!confirm(media.title+' を進行表から削除しますか？')) return
     void run(async()=>{
       if (demo) {
@@ -377,6 +382,40 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     })
     setSavingMove(false)
   }
+  async function dropCue(source:Media,drop:CueDrop) {
+    if(!(canEdit || canRegister) || moveBusy.current || savingMove)return
+    const current=library.media.find(m=>m.id===source.id)
+    if(!current || current.category_id!==source.category_id){setError('曲の移動先が変更されました。もう一度操作してください。');return}
+    if(drop.category!==null && !library.categories.some(c=>c.id===drop.category))return
+    moveBusy.current=true
+    setSavingMove(true);setError('');setMoveStatus('移動を保存中…')
+    try {
+      if(drop.category!==source.category_id) {
+        const order=Math.max(0,...library.media.map(m=>m.sort_order))+1
+        if(!Number.isSafeInteger(order) || order>2147483647)throw new Error('並び順の上限です。並べ替えモードで順番を保存してから、もう一度移動してください。')
+        if(!demo) {
+          let query=db!.from('media').update({category_id:drop.category,sort_order:order}).eq('id',source.id).eq('sort_order',current.sort_order)
+          query=source.category_id===null?query.is('category_id',null):query.eq('category_id',source.category_id)
+          const {error}=await query.select('id').single()
+          if(error)throw error
+        }
+        setLibrary(previous=>({...previous,media:previous.media.filter(m=>m.id!==source.id).concat({...current,category_id:drop.category,sort_order:order})}))
+      } else {
+        const original=library.media.map(m=>m.id)
+        const ordered=orderCue(library.media,current,drop)
+        if(ordered.some((id,index)=>id!==original[index])) {
+          if(!demo) {
+            const {error}=await db!.rpc('reorder_media',{original_ids:original,ordered_ids:ordered})
+            if(error)throw error
+          }
+          setLibrary(previous=>({...previous,media:ordered.map((id,index)=>({...previous.media.find(m=>m.id===id)!,sort_order:index+1}))}))
+        }
+      }
+      setMoveStatus(source.title+'を移動しました'+(demo?'（動作確認モード・この画面内のみ）':''))
+    } catch(e) {setError('移動を保存できませんでした。'+message(e));setMoveStatus('')}
+    finally {moveBusy.current=false;setSavingMove(false);if(!demo)void refresh()}
+  }
+  const cueDrag=useCueDrag((canEdit || canRegister) && !savingMove && !reorder && !moving && edit===undefined && !admin && !preview && scheduleEdit===undefined,dropCue)
   async function saveSchedule(event:FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (scheduleEdit===undefined || scheduleBusy) return
@@ -396,7 +435,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   }
   async function stage() {
     const {mixer}=getEngine()
-    if(edit!==undefined || admin || preview || reorder || moving || scheduleEdit!==undefined)throw new Error('編集やプレビューを閉じてから準備してください')
+    if(edit!==undefined || admin || preview || reorder || moving || scheduleEdit!==undefined || moveBusy.current || cueDrag.source)throw new Error('編集やプレビューを閉じてから準備してください')
     if(!shown.media.length)throw new Error('ライブラリに素材を登録してください')
     setPrepare(true);setReady(false);setStatus('事前読み込みを開始…')
     try {
@@ -438,10 +477,12 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
           <button className="primary" onClick={()=>{setRegistration('audio');setEdit(null)}}>＋ 曲を登録</button>
           <button className="primary" onClick={()=>{setRegistration('visual');setEdit(null)}}>＋ 映像を登録</button></div>}</div>
         <nav className="tabs" aria-label="メディア種別">{(['all',...kinds] as const).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>setTab(k)}>{k==='all'?'すべて':labels[k]}</button>)}</nav>
+        {(canEdit || canRegister) && <p className="cue-move-help">曲の「⠿」をドラッグして移動。同じ項目内は順番変更、別の項目へは末尾に追加します。持ち手の↑↓キーでも順番を変更できます。</p>}
+        <p className="cue-move-status" role="status">{cueDrag.source?'移動先で離してください。Escでキャンセル。':moveStatus}</p>
         <div className="schedule-columns" aria-hidden="true"><span>時刻</span><span>プログラム</span><span>音響PC</span><span>映像PC</span></div>
         {[...categories.map(c=>({id:c.id,name:categoryDisplay(c).name,scheduledTime:categoryDisplay(c).time})),{id:null,name:'未分類',scheduledTime:null}].map(group=>{
           const cues=rows.filter(m=>(shown.categories.some(c=>c.id===m.category_id)?m.category_id:null)===group.id)
-          if(!cues.length && (tab!=='all' || group.id===null))return null
+          if(!cues.length && !(canEdit || canRegister) && (tab!=='all' || group.id===null))return null
           return <section className="schedule-step" key={group.id ?? 'uncategorized'}>
           <div className="schedule-time">{group.scheduledTime ? <time>{group.scheduledTime.slice(0,5)}</time> : <span>—</span>}</div>
           <h3>{group.name}{canEdit && shown.categories.some(category=>category.id===group.id) &&
@@ -451,18 +492,27 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
             }}>時刻・項目を編集</button>}</h3>
           {([false,true] as const).map(visual=>{
             const lane=cues.filter(m=>isVisual(m)===visual)
-            return <div className={'cue-lane '+(visual?'visual-lane':'audio-lane')} key={String(visual)} aria-label={visual?'映像PC':'音響PC'}>
+            const dropTarget=!!cueDrag.source && isVisual(cueDrag.source)===visual && cueDrag.target?.category===group.id
+            return <div data-cue-lane={visual?'visual':'audio'} data-category={group.id ?? ''} className={'cue-lane '+(visual?'visual-lane':'audio-lane')+(dropTarget?' cue-drop-lane':'')} key={String(visual)} aria-label={visual?'映像PC':'音響PC'}>
             {lane.length===0 && <span className="lane-empty" aria-label="登録素材なし">—</span>}
             {lane.map(m=>{
           const active=cueActive(m)
-          return <article className={'cue'+(active?' active':'')} key={m.id} style={{'--cue':m.color} as CSSProperties}>
+          return <article data-cue-id={m.id} className={'cue'+(active?' active':'')+(cueDrag.source?.id===m.id?' cue-dragging':'')+(dropTarget && cueDrag.target?.before===m.id?' cue-drop-before':'')} key={m.id} style={{'--cue':m.color} as CSSProperties}>
             <button disabled={!isVisual(m) && !frozen && readiness[m.storage_path]==='読み込み中'} className="cuePlay" aria-label={m.title+'を本番出力'} aria-pressed={active} title={active?'停止':'先頭から再生'} onClick={()=>play(m)}><span className="playIcon" aria-hidden>{active?'■':'▶'}</span><span className="cueText"><strong>{m.title}</strong></span></button>
             <div className="cueActions">{!isVisual(m) && <span>{frozen?'準備完了':readiness[m.storage_path] ?? '未準備'}</span>}{active && <span className="ok">{m.media_type==='bgm' && mixer?.isPaused?'一時停止':isVisual(m)?signal:'再生中'}</span>}
+              {(canEdit || canRegister) && <button type="button" className="cue-move-handle" disabled={savingMove} aria-label={m.title+'をドラッグして移動'} title="ドラッグして移動（↑↓キーで順番変更）" {...cueDrag.handle(m)} onKeyDown={e=>{
+                const step=e.key==='ArrowUp'?-1:e.key==='ArrowDown'?1:0
+                if(!step)return
+                e.preventDefault()
+                const index=lane.findIndex(item=>item.id===m.id)
+                if(!lane[index+step])return
+                void dropCue(m,{category:m.category_id,before:step<0?lane[index-1].id:lane[index+2]?.id ?? null})
+              }}>⠿</button>}
               <button onClick={()=>void run(async()=>setPreview({media:m,url:await assets.resolve(m)}))}>確認</button>
               {(canEdit || canRegister) && <><button onClick={()=>{setReusing(false);setError('');setMoving(m)}}>移動</button>{!isVisual(m) && <button onClick={()=>{setReusing(true);setError('');setMoving(m)}}>再利用</button>}<button className="cue-delete" onClick={()=>deleteCue(m)}>削除</button></>}
               {canEdit && <button onClick={()=>setEdit(m)}>編集</button>}
             </div></article>
-        })}</div>
+        })}{dropTarget && cueDrag.target?.before===null && <span className="cue-drop-end">ここに移動（末尾）</span>}</div>
           })}</section>
         })}
         {!rows.length && <p className="empty">表示できるメディアがありません。</p>}
