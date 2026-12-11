@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
 import { bucket, db, fileFamily, inspect, probe, saveScheduleCategory, upload } from './data'
 import { categoryDisplay, isVisual, kinds, labels, message, type Category, type Media, type Profile, type Settings } from './model'
+import { mediaFadeMilliseconds, mediaFadeCurve } from './fade'
 const roles = {admin:'管理者',editor:'編集者',viewer:'閲覧者'}
 export {roles}
 const check = ({error}:{error:unknown}) => { if (error) throw error }
-export function Editor({item,categories,actor,nextOrder,done,cancel,registration,onLocal}:{item:Media | null; categories:Category[];actor:Profile;nextOrder:number;done:(warning?:string)=>void;cancel:()=>void;registration?:'audio'|'visual';onLocal?:(media:Media,url:string)=>void}) {
+export function Editor({item,categories,actor,nextOrder,done,cancel,registration,onLocal}:{item:Media | null; categories:Category[];actor:Profile;nextOrder:number;done:(warning?:string)=>void;cancel:()=>void;registration?:'audio'|'visual';onLocal?:(media:Media,url?:string)=>void}) {
   const allowedKinds = kinds.filter(kind=>!registration || (registration==='visual')===(kind==='video' || kind==='image'))
   const [kind,setKind] = useState(item?.media_type ?? allowedKinds[0])
   const [busy,setBusy] = useState(false)
@@ -24,14 +25,15 @@ export function Editor({item,categories,actor,nextOrder,done,cancel,registration
     const f = new FormData(e.currentTarget)
     const file = f.get('file')
     const id = item?.id ?? crypto.randomUUID()
-    const fields = {title:String(f.get('title')).trim(),media_type:kind,category_id:f.get('category') || null,color:f.get('color'),volume:Number(f.get('volume')),sort_order:Number(f.get('order')),fade_in_ms:Number(f.get('fadeIn')),fade_out_ms:Number(f.get('fadeOut')),loop_enabled:f.has('loop'),ducking_enabled:f.has('duck'),end_action:f.get('end')}
     const pending:string[]=[]
     let warning:string|undefined
     setBusy(true);setError('');setProgress(0)
     try {
+      const fields = {title:String(f.get('title')).trim(),media_type:kind,category_id:f.get('category') || null,color:f.get('color'),volume:Number(f.get('volume')),sort_order:Number(f.get('order')),fade_in_ms:mediaFadeMilliseconds(f.get('fadeIn')),fade_out_ms:mediaFadeMilliseconds(f.get('fadeOut')),fade_in_curve:mediaFadeCurve(f.get('fadeInCurve')),fade_out_curve:mediaFadeCurve(f.get('fadeOutCurve')),loop_enabled:f.has('loop'),ducking_enabled:f.has('duck'),end_action:f.get('end')}
       if (!fields.title) throw new Error('表示名を入力してください')
       if (item && (!(file instanceof File) || !file.name)) {
-        check(await db!.from('media').update(fields).eq('id',id).select('id').single())
+        if(onLocal) onLocal({...item,...fields,category_id:fields.category_id ? String(fields.category_id) : null,color:String(fields.color),end_action:fields.end_action as Media['end_action'],updated_at:new Date().toISOString()})
+        else check(await db!.from('media').update(fields).eq('id',id).select('id').single())
       }
       else {
         if (!(file instanceof File)) throw new Error('ファイルを選択してください')
@@ -44,7 +46,7 @@ export function Editor({item,categories,actor,nextOrder,done,cancel,registration
             onLocal({
               ...fields,id,category_id:fields.category_id ? String(fields.category_id) : null,
               color:String(fields.color),end_action:fields.end_action as Media['end_action'],
-              storage_path:id,thumbnail_path:null,file_name:file.name,mime_type:mime,file_size:file.size,
+              storage_path:item ? crypto.randomUUID() : id,thumbnail_path:null,file_name:file.name,mime_type:mime,file_size:file.size,
               duration,created_by:actor.user_id,created_at:now,updated_at:now,checksum,
             },url)
           } catch (e) { URL.revokeObjectURL(url); throw e }
@@ -97,8 +99,11 @@ export function Editor({item,categories,actor,nextOrder,done,cancel,registration
       <label>表示色<input name="color" type="color" defaultValue={item?.color ?? '#65c5b1'}/></label>
       <label>音量（%）<input name="volume" type="number" min="0" max="100" defaultValue={item?.volume ?? 100} required/></label>
       <label>並び順<input name="order" type="number" defaultValue={item?.sort_order ?? nextOrder} required/></label>
-      <label>フェードイン（ms）<input name="fadeIn" type="number" min="0" max="30000" defaultValue={item?.fade_in_ms ?? 0} required/></label>
-      <label>フェードアウト（ms）<input name="fadeOut" type="number" min="0" max="30000" defaultValue={item?.fade_out_ms ?? 500} required/></label>
+      <label>フェードイン（秒）<input name="fadeIn" type="number" min="0" max="30" step="0.001" inputMode="decimal" defaultValue={(item?.fade_in_ms ?? 0)/1000} required/></label>
+      <label>フェードインの変化<select name="fadeInCurve" defaultValue={item?.fade_in_curve ?? (item?'linear':'smooth')}><option value="smooth">なめらか</option><option value="linear">一定の割合</option></select></label>
+      <label>フェードアウト（秒）<input name="fadeOut" type="number" min="0" max="30" step="0.001" inputMode="decimal" defaultValue={(item?.fade_out_ms ?? 5000)/1000} required/></label>
+      <label>フェードアウトの変化<select name="fadeOutCurve" defaultValue={item?.fade_out_curve ?? 'smooth'}><option value="smooth">なめらか</option><option value="linear">一定の割合</option></select></label>
+      <p className="wide">0〜30秒、小数第3位まで指定できます（例：3.5秒）。0秒は即時です。フェードインは再生時、フェードアウトは再生中の「フェード停止」またはミキサーの「曲ごとの設定」で適用します。動画は音声のみ対象です。保存後の設定は次の再生から有効です。</p>
       <label>終了後<select name="end" defaultValue={item?.end_action ?? 'standby'}><option value="standby">待機画面</option><option value="hold">最終フレーム保持</option><option value="black">黒画面</option></select></label>
       <div><label className="inline"><input type="checkbox" name="loop" defaultChecked={item?.loop_enabled ?? kind==='bgm'}/>ループ</label><label className="inline"><input type="checkbox" name="duck" defaultChecked={item?.ducking_enabled ?? true}/>ダッキング対象</label></div>
     </fieldset>

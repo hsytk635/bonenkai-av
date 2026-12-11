@@ -1,5 +1,5 @@
 import { defaults, type Media, type Settings } from './model'
-import { fadeGain, holdGain, type FadeCurve } from './fade'
+import { fadeGain, holdGain, rampGain, type FadeCurve } from './fade'
 type Bus = 'bgm' | 'entrance' | 'effect' | 'video'
 type Voice = { media:Media; buffer:AudioBuffer; source:AudioBufferSourceNode; gain:GainNode; started:number; offset:number; stopping:boolean }
 type Track = {media:Media; player:HTMLAudioElement; node:MediaElementAudioSourceNode; gain:GainNode}
@@ -62,7 +62,11 @@ export class Mixer {
   videoPlaying(media:Media | null, restore = false) {
     this.video = media
     if (media) {
-      this.ramp(this.videoGain.gain,media.volume/100,media.fade_in_ms)
+      if(restore) {
+        this.videoGain.gain.cancelScheduledValues(this.ctx.currentTime)
+        this.videoGain.gain.setValueAtTime(media.fade_in_ms ? 0 : media.volume/100,this.ctx.currentTime)
+      }
+      rampGain(this.videoGain.gain,this.ctx.currentTime,media.volume/100,media.fade_in_ms,media.fade_in_curve ?? 'linear',restore ? (media.fade_in_ms ? 0 : media.volume/100) : undefined)
       if (restore) { this.videoFadeUntil = 0; this.ramp(this.videoGate.gain,1,10) }
     }
     this.updateDuck()
@@ -173,7 +177,7 @@ export class Mixer {
       track.player.currentTime = 0
       track.gain.gain.cancelScheduledValues(this.ctx.currentTime)
       track.gain.gain.setValueAtTime(media.fade_in_ms ? 0 : media.volume/100,this.ctx.currentTime)
-      if (media.fade_in_ms) track.gain.gain.linearRampToValueAtTime(media.volume/100,this.ctx.currentTime+media.fade_in_ms/1000)
+      if (media.fade_in_ms) rampGain(track.gain.gain,this.ctx.currentTime,media.volume/100,media.fade_in_ms,media.fade_in_curve ?? 'linear',0)
       try { await track.player.play() }
       catch (error) {
         if (this.bgm === track && request === this.bgmRequest && gen === this.generation) {
@@ -204,7 +208,7 @@ export class Mixer {
       this.updateDuck()
     }
     this.updateDuck()
-    this.ramp(gain.gain,media.volume/100,fadeIn)
+    rampGain(gain.gain,this.ctx.currentTime,media.volume/100,fadeIn,media.fade_in_curve ?? 'linear')
     source.start(0,offset)
   }
   private end(voice:Voice, ms:number, curve:FadeCurve='smooth') {
@@ -218,9 +222,7 @@ export class Mixer {
     if (this.bgm?.media.id===id) this.finishBgm()
     for (const voice of this.voices) if (voice.media.id===id) this.end(voice,0)
   }
-  stop(ms?:number, curve:FadeCurve='smooth') {
-    this.pending.clear()
-    this.generation++
+  private fadeBgm(ms?:number, curve?:FadeCurve) {
     const track = this.bgm
     if (track) {
       const fade = ms ?? track.media.fade_out_ms
@@ -228,7 +230,7 @@ export class Mixer {
       else if (!this.bgmFading) {
         this.bgmFading = true
         holdGain(this.duck.gain,this.ctx.currentTime)
-        const end = fadeGain(track.gain.gain,this.ctx.currentTime,fade,curve)
+        const end = fadeGain(track.gain.gain,this.ctx.currentTime,fade,curve ?? track.media.fade_out_curve ?? 'smooth')
         const finish = () => {
           if (this.bgm !== track || !this.bgmFading) return
           const remaining = (end-this.ctx.currentTime)*1000
@@ -238,7 +240,17 @@ export class Mixer {
         this.stopTimer = window.setTimeout(finish,Math.max(5,fade))
       }
     }
-    for (const voice of this.voices) this.end(voice,ms ?? voice.media.fade_out_ms,curve)
+  }
+  fadeMedia(id:string) {
+    this.pending.delete(id)
+    if(this.bgm?.media.id===id) this.fadeBgm()
+    for(const voice of this.voices) if(voice.media.id===id) this.end(voice,voice.media.fade_out_ms,voice.media.fade_out_curve ?? 'smooth')
+  }
+  stop(ms?:number, curve?:FadeCurve) {
+    this.pending.clear()
+    this.generation++
+    this.fadeBgm(ms,curve)
+    for (const voice of this.voices) this.end(voice,ms ?? voice.media.fade_out_ms,curve ?? voice.media.fade_out_curve ?? 'smooth')
   }
   toggleBgm() {
     this.bgmRequest++
@@ -249,7 +261,7 @@ export class Mixer {
       clearTimeout(this.stopTimer)
       this.bgmFading = false
       this.updateDuck()
-      this.ramp(track.gain.gain,track.media.volume/100,track.media.fade_in_ms)
+      rampGain(track.gain.gain,this.ctx.currentTime,track.media.volume/100,track.media.fade_in_ms,track.media.fade_in_curve ?? 'linear')
       return track.player.play()
     }
   }

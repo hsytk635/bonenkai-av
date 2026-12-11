@@ -8,6 +8,7 @@ export interface Media {
   fade_in_ms: number; fade_out_ms: number; sort_order: number; thumbnail_path: string | null
   created_by: string; created_at: string; updated_at: string; color: string; end_action: End
   checksum?: string
+  fade_in_curve?: 'smooth' | 'linear'; fade_out_curve?: 'smooth' | 'linear'
 }
 export interface Category { id: string; name: string; color: string; sort_order: number; scheduled_time?: string | null }
 export interface Profile { user_id: string; display_name: string; role: Role }
