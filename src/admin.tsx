@@ -103,7 +103,7 @@ export function Editor({item,categories,actor,nextOrder,done,cancel,registration
       <label>フェードインの変化<select name="fadeInCurve" defaultValue={item?.fade_in_curve ?? (item?'linear':'smooth')}><option value="smooth">なめらか</option><option value="linear">一定の割合</option></select></label>
       <label>フェードアウト（秒）<input name="fadeOut" type="number" min="0" max="30" step="0.001" inputMode="decimal" defaultValue={(item?.fade_out_ms ?? 5000)/1000} required/></label>
       <label>フェードアウトの変化<select name="fadeOutCurve" defaultValue={item?.fade_out_curve ?? 'smooth'}><option value="smooth">なめらか</option><option value="linear">一定の割合</option></select></label>
-      <p className="wide">0〜30秒、小数第3位まで指定できます（例：3.5秒）。0秒は即時です。フェードインは再生時、フェードアウトは再生中の「フェード停止」またはミキサーの「曲ごとの設定」で適用します。動画は音声のみ対象です。保存後の設定は次の再生から有効です。</p>
+      <p className="wide">0〜30秒、小数第3位まで指定できます（例：3.5秒）。0秒は即時です。フェードインは再生時、フェードアウトは再生中の「フェード停止」またはミキサーの「曲ごとの設定」で適用します。動画は音声のみ対象です。保存したアウト設定は次にフェード停止するときから、イン設定は次の再生から有効です。曲の自然終了・曲名の再クリック・全停止には適用しません。</p>
       <label>終了後<select name="end" defaultValue={item?.end_action ?? 'standby'}><option value="standby">待機画面</option><option value="hold">最終フレーム保持</option><option value="black">黒画面</option></select></label>
       <div><label className="inline"><input type="checkbox" name="loop" defaultChecked={item?.loop_enabled ?? kind==='bgm'}/>ループ</label><label className="inline"><input type="checkbox" name="duck" defaultChecked={item?.ducking_enabled ?? true}/>ダッキング対象</label></div>
     </fieldset>

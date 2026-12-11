@@ -112,6 +112,9 @@ try {
   const settings=page.locator('.fade-settings')
   const stop=page.getByRole('button',{name:'フェードアウト',exact:true})
   await settings.locator('summary').click()
+  const mode=page.getByRole('combobox',{name:'フェード設定の使い分け',exact:true})
+  assert.equal(await mode.inputValue(),'media')
+  await mode.selectOption('all')
   const seconds=page.getByRole('spinbutton',{name:'フェード時間（秒）'})
   assert.equal(await seconds.inputValue(),'5.0')
   for(const value of ['', '0', '30.1', '0.15']) {
@@ -124,6 +127,8 @@ try {
   await page.getByRole('combobox',{name:'音量の下がり方'}).selectOption('linear')
   assert.match(await settings.locator('summary').innerText(),/7.3秒.*一定の割合/)
   await page.getByRole('button',{name:'初期値に戻す',exact:true}).click()
+  assert.equal(await mode.inputValue(),'media')
+  await mode.selectOption('all')
   assert.equal(await seconds.inputValue(),'5.0')
   assert.equal(await page.getByRole('combobox',{name:'音量の下がり方'}).inputValue(),'smooth')
   for(const viewport of [{width:1440,height:1000},{width:390,height:844}]) {

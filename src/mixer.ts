@@ -241,16 +241,20 @@ export class Mixer {
       }
     }
   }
-  fadeMedia(id:string) {
+  fadeMedia(id:string, settings?:Pick<Media,'fade_out_ms'|'fade_out_curve'>) {
     this.pending.delete(id)
-    if(this.bgm?.media.id===id) this.fadeBgm()
-    for(const voice of this.voices) if(voice.media.id===id) this.end(voice,voice.media.fade_out_ms,voice.media.fade_out_curve ?? 'smooth')
+    if(this.bgm?.media.id===id) this.fadeBgm(settings?.fade_out_ms,settings?.fade_out_curve)
+    for(const voice of this.voices) if(voice.media.id===id) this.end(voice,settings?.fade_out_ms ?? voice.media.fade_out_ms,settings?.fade_out_curve ?? voice.media.fade_out_curve ?? 'smooth')
   }
-  stop(ms?:number, curve?:FadeCurve) {
+  stop(ms?:number, curve?:FadeCurve, mediaSettings:readonly Media[] = []) {
     this.pending.clear()
     this.generation++
-    this.fadeBgm(ms,curve)
-    for (const voice of this.voices) this.end(voice,ms ?? voice.media.fade_out_ms,curve ?? voice.media.fade_out_curve ?? 'smooth')
+    const bgmSettings = mediaSettings.find(media=>media.id===this.bgm?.media.id)
+    this.fadeBgm(ms ?? bgmSettings?.fade_out_ms,curve ?? bgmSettings?.fade_out_curve)
+    for (const voice of this.voices) {
+      const settings = mediaSettings.find(media=>media.id===voice.media.id) ?? voice.media
+      this.end(voice,ms ?? settings.fade_out_ms,curve ?? settings.fade_out_curve ?? 'smooth')
+    }
   }
   toggleBgm() {
     this.bgmRequest++

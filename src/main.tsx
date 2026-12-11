@@ -200,7 +200,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const [levels,setLevels]=useState(levelsDefault)
   const [fadeSeconds,setFadeSeconds]=useState('5.0')
   const [fadeCurve,setFadeCurve]=useState<FadeCurve>('smooth')
-  const [fadeMode,setFadeMode]=useState<'all'|'media'>('all')
+  const [fadeMode,setFadeMode]=useState<'all'|'media'>('media')
   const fadeMs=fadeMilliseconds(fadeSeconds)
   const [duck,setDuck]=useState<boolean|null>(null)
   const [online,setOnline]=useState(navigator.onLine)
@@ -544,7 +544,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
               <button onClick={()=>void run(async()=>setPreview({media:m,url:await assets.resolve(m)}))}>確認</button>
               {(canEdit || canRegister) && <><button onClick={()=>{setReusing(false);setError('');setMoving(m)}}>移動</button>{!isVisual(m) && <button onClick={()=>{setReusing(true);setError('');setMoving(m)}}>再利用</button>}<button className="cue-delete" onClick={()=>deleteCue(m)}>削除</button></>}
               {(canEdit || canRegister) && <button onClick={()=>setEdit(m)}>編集</button>}
-              {active && m.media_type!=='image' && (!isVisual(m) || output?.sound) && <button aria-label={m.title+'をフェード停止'} onClick={()=>{if(isVisual(m))output?.mute(output.media?.fade_out_ms ?? m.fade_out_ms,output.media?.fade_out_curve ?? 'smooth');else mixer?.fadeMedia(m.id);setClock(v=>v+1)}}>フェード停止</button>}
+              {active && m.media_type!=='image' && (!isVisual(m) || output?.sound) && <button aria-label={m.title+'をフェード停止'} onClick={()=>{if(isVisual(m))output?.mute(m.fade_out_ms,m.fade_out_curve ?? 'smooth');else mixer?.fadeMedia(m.id,m);setClock(v=>v+1)}}>フェード停止</button>}
             </div></article>
         })}{dropTarget && cueDrag.target?.before===null && <span className="cue-drop-end">ここに移動（末尾）</span>}</div>
           })}</section>
@@ -579,9 +579,10 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
           <label>フェード設定の使い分け<select value={fadeMode} onChange={e=>setFadeMode(e.target.value as 'all'|'media')}><option value="all">一括設定を使う</option><option value="media">曲ごとの設定を使う</option></select></label>
           <label>フェード時間（秒）<input disabled={fadeMode==='media'} type="number" min="0.1" max="30" step="0.1" inputMode="decimal" value={fadeSeconds} aria-invalid={fadeMode==='all' && fadeMs===undefined} aria-describedby="fade-help" onChange={e=>setFadeSeconds(e.target.value)}/></label>
           <label>音量の下がり方<select disabled={fadeMode==='media'} value={fadeCurve} onChange={e=>setFadeCurve(e.target.value as FadeCurve)}><option value="smooth">なめらか（始めと終わりを緩やかに）</option><option value="linear">一定の割合（直線的に下げる）</option></select></label>
-          <button onClick={()=>{setFadeSeconds('5.0');setFadeCurve('smooth');setFadeMode('all')}}>初期値に戻す</button>
+          <button onClick={()=>{setFadeSeconds('5.0');setFadeCurve('smooth');setFadeMode('media')}}>初期値に戻す</button>
         </div>
-        <p id="fade-help">一括設定は0.1〜30秒を0.1秒単位で指定。「曲ごとの設定」は登録・編集で保存した値を使います。下の「フェードアウト」は動画音声を含む全音声が対象です。映像は続きます。この使い分けと一括設定は再読み込みで初期値に戻ります。</p>
+        <p id="fade-help">一括設定は0.1〜30秒を0.1秒単位で指定。「曲ごとの設定」は登録・編集で保存した値を使います。下の「フェードアウト」は動画音声を含む全音声が対象です。映像は続きます。初期値は「曲ごとの設定」です。再読み込みでも曲ごとの設定に戻ります。</p>
+        {fadeMode==='all' && <p role="status">一括設定を使用中：下の「フェードアウト」は曲に保存した設定より、ここで指定した時間・変化を優先します。</p>}
         {fadeMode==='all' && fadeMs===undefined && <p role="alert">時間を0.1〜30秒の範囲で、小数第1位まで入力してください。</p>}
       </details>
       <section className="now-playing" aria-label="BGMプレーヤー">
@@ -593,7 +594,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
       </section>
       <div className="mixer-controls">
       <div className="levels">{(Object.keys(levels) as (keyof typeof levels)[]).map(k=><label key={k}><span>{levelLabels[k]} <b>{levels[k]}%</b></span><input type="range" min={0} max={100} value={levels[k]} onChange={e=>setLevels({...levels,[k]:+e.target.value})}/></label>)}</div>
-      <div className="row stops"><button disabled={fadeMode==='all' && fadeMs===undefined} onClick={()=>{if(fadeMode==='media'){mixer?.stop();output?.mute(output.media?.fade_out_ms ?? 5000,output.media?.fade_out_curve ?? 'smooth')}else if(fadeMs!==undefined){mixer?.stop(fadeMs,fadeCurve);output?.mute(fadeMs,fadeCurve)}}}>フェードアウト</button><button className="danger" onClick={()=>{mixer?.stop(0);output?.mute()}}>全音声停止</button><button className="danger" onClick={()=>output?.clear(false)}>映像停止</button><button className="danger solid" onClick={()=>{mixer?.stop(0);output?.clear(false)}}>全停止</button></div>
+      <div className="row stops"><button disabled={fadeMode==='all' && fadeMs===undefined} onClick={()=>{if(fadeMode==='media'){const media=shown.media.find(m=>m.id===output?.media?.id) ?? output?.media;mixer?.stop(undefined,undefined,shown.media);output?.mute(media?.fade_out_ms ?? 5000,media?.fade_out_curve ?? 'smooth')}else if(fadeMs!==undefined){mixer?.stop(fadeMs,fadeCurve);output?.mute(fadeMs,fadeCurve)}}}>フェードアウト</button><button className="danger" onClick={()=>{mixer?.stop(0);output?.mute()}}>全音声停止</button><button className="danger" onClick={()=>output?.clear(false)}>映像停止</button><button className="danger solid" onClick={()=>{mixer?.stop(0);output?.clear(false)}}>全停止</button></div>
       </div>
     </footer>
     {(canEdit || canRegister) && edit!==undefined && <Editor item={edit} registration={edit?undefined:registration}
