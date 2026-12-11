@@ -110,11 +110,12 @@ try {
   await dialog.getByRole('button',{name:'保存',exact:true}).click();await dialog.waitFor({state:'hidden'})
   await page.getByRole('button',{name:'音声を有効化',exact:true}).click()
   await page.getByRole('button',{name:'自動フェード確認を本番出力',exact:true}).click()
+  await page.waitForFunction(()=>document.querySelector('footer .now-playing strong')?.textContent==='自動フェード確認')
   const timeline=page.getByRole('slider',{name:'BGMの再生位置',exact:true})
   const samples=await page.evaluate(async()=>{
-    const timeline=document.querySelector('[aria-label="BGMの再生位置"]')
     const samples=[],start=performance.now()
     while(performance.now()-start<4700) {
+      const timeline=document.querySelector('[aria-label="BGMの再生位置"]')
       samples.push({position:Number(timeline.value),values:window.qaGains.map(g=>g.gain.value)})
       await new Promise(r=>setTimeout(r,50))
     }
