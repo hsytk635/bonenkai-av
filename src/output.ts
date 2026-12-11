@@ -77,7 +77,7 @@ export class Output {
     this.stage.append(this.video,this.image,this.waiting)
     this.frame.append(this.stage,full)
     host.append(this.frame)
-    try { this.detach = this.mixer.attach(this.video) }
+    try { this.detach = this.mixer.attach(this.video,()=>this.media?.media_type==='video' ? this.media : null) }
     catch (e) { this.close(); throw e }
     this.video.onplaying = () => {
       if (!this.media || this.video.paused) return
@@ -204,6 +204,10 @@ export class Output {
     if (this.connected && this.media?.media_type === 'video' && Number.isFinite(this.video.duration)) this.video.currentTime = position
   }
   mute(ms = 10, curve:FadeCurve='smooth') { this.sound = false; this.mixer.muteVideo(ms,curve) }
+  updateMediaSettings(media:readonly Media[]) {
+    const next=media.find(item=>item.id===this.media?.id)
+    if(this.media && next) this.media={...this.media,fade_out_ms:next.fade_out_ms,fade_out_curve:next.fade_out_curve}
+  }
   draw(canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d')
     if (!ctx) return

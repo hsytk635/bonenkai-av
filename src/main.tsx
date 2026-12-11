@@ -275,6 +275,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const {mixer,output}=engine.current ?? {}
   useEffect(()=>{mixer?.levels(levels)},[mixer,levels])
   useEffect(()=>{mixer?.settings({...shown.settings,duck:duck ?? shown.settings.duck})},[mixer,shown.settings,duck])
+  useEffect(()=>{output?.updateMediaSettings(shown.media);mixer?.updateMediaSettings(shown.media)},[mixer,output,shown.media])
   function getEngine() {
     if(!engine.current) {
       const mixer=new Mixer(setError)

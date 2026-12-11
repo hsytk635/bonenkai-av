@@ -117,7 +117,7 @@ try {
   await page.getByRole('button',{name:'曲別フェード確認をフェード停止',exact:true}).click()
   await page.waitForTimeout(60)
   assert.equal(await page.getByText('BGM 停止中',{exact:true}).count(),0)
-  await page.getByText('BGM 停止中',{exact:true}).waitFor({timeout:3000})
+  await page.waitForFunction(()=>document.querySelector('footer .now-playing strong')?.textContent==='BGM 停止中',{},{timeout:3000,polling:20})
   assert.ok(Date.now()-individualBegan<800,'individual stop uses saved .3s, not old .9s')
   await page.locator('.fade-settings summary').click()
   assert.equal(await page.getByRole('combobox',{name:'フェード設定の使い分け',exact:true}).inputValue(),'media','stored settings must be default')
@@ -129,7 +129,7 @@ try {
   await dialog.waitFor({state:'hidden'})
   const began=Date.now()
   await page.getByRole('button',{name:'フェードアウト',exact:true}).click()
-  await page.getByText('BGM 停止中',{exact:true}).waitFor({timeout:3000})
+  await page.waitForFunction(()=>document.querySelector('footer .now-playing strong')?.textContent==='BGM 停止中',{},{timeout:3000,polling:20})
   assert.ok(Date.now()-began>=650 && Date.now()-began<1800,'newly saved .9s instead of old .3s or global 5s')
   assert.deepEqual(errors,[])
   result.registration='PASS';result.editRoundtrip='PASS';result.validation='PASS';result.individualAndMixer='PASS';result.consoleErrors=errors

@@ -1,14 +1,17 @@
 import { defaults, type Media, type Settings } from './model'
 import { fadeGain, holdGain, rampGain, type FadeCurve } from './fade'
+import { MediaEndFade, scheduleEndFade } from './auto-fade'
 type Bus = 'bgm' | 'entrance' | 'effect' | 'video'
-type Voice = { media:Media; buffer:AudioBuffer; source:AudioBufferSourceNode; gain:GainNode; started:number; offset:number; stopping:boolean }
-type Track = {media:Media; player:HTMLAudioElement; node:MediaElementAudioSourceNode; gain:GainNode}
+type Voice = { media:Media; buffer:AudioBuffer; source:AudioBufferSourceNode; gain:GainNode; endGain:GainNode; started:number; offset:number; stopping:boolean }
+type Track = {media:Media; player:HTMLAudioElement; node:MediaElementAudioSourceNode; gain:GainNode; endGain:GainNode; endFade?:MediaEndFade}
 export class Mixer {
   readonly ctx = new AudioContext()
   readonly master = this.ctx.createGain()
   readonly duck = this.ctx.createGain()
   readonly videoGain = this.ctx.createGain()
   readonly videoGate = this.ctx.createGain()
+  readonly videoEndGain = this.ctx.createGain()
+  private videoEndFade?:MediaEndFade
   readonly buses = { bgm:this.ctx.createGain(), entrance:this.ctx.createGain(), effect:this.ctx.createGain(), video:this.ctx.createGain() }
   readonly voices = new Set<Voice>()
   private buffers = new Map<string, Promise<AudioBuffer>>()
@@ -32,7 +35,7 @@ export class Mixer {
     this.buses.entrance.connect(this.master)
     this.buses.effect.connect(this.master)
     this.buses.video.connect(this.master)
-    this.videoGain.connect(this.videoGate).connect(this.buses.video)
+    this.videoGain.connect(this.videoEndGain).connect(this.videoGate).connect(this.buses.video)
     this.videoGate.gain.value = 0
   }
   private ramp(param: AudioParam, value: number, ms: number) {
@@ -47,17 +50,23 @@ export class Mixer {
   settings(config:Settings) { this.config = config; this.updateDuck(true) }
   private updateDuck(force = false) {
     // Releasing ducking while BGM is fading would make it swell back up.
-    if (this.bgmFading) return
+    const track=this.bgm
+    const automatic=track && !track.player.loop && track.media.fade_out_ms>0 && Number.isFinite(track.player.duration) &&
+      track.player.currentTime>=Math.max(0,track.player.duration-track.media.fade_out_ms/1000)
+    if (this.bgmFading || automatic) return
     const active = this.config.duck && (!!this.video?.ducking_enabled ||
       Array.from(this.voices).some(v => v.media.media_type !== 'bgm' && v.media.ducking_enabled))
     if (!force && active === this.ducked) return
     this.ducked = active
     this.ramp(this.duck.gain, active ? 1-this.config.reduction/100 : 1, active ? this.config.attack : this.config.release)
   }
-  attach(video:HTMLVideoElement) {
+  attach(video:HTMLVideoElement, media:()=>Media|null = ()=>this.video) {
     const node = this.ctx.createMediaElementSource(video)
     node.connect(this.videoGain)
-    return () => node.disconnect()
+    this.videoEndFade?.dispose()
+    const endFade=new MediaEndFade(this.ctx,video,this.videoEndGain.gain,media)
+    this.videoEndFade=endFade
+    return () => { node.disconnect();endFade.dispose();if(this.videoEndFade===endFade)this.videoEndFade=undefined }
   }
   videoPlaying(media:Media | null, restore = false) {
     this.video = media
@@ -101,9 +110,11 @@ export class Mixer {
       player.preload = 'auto'
       const node = this.ctx.createMediaElementSource(player)
       const gain = this.ctx.createGain()
+      const endGain = this.ctx.createGain()
       gain.gain.value = 0
-      node.connect(gain).connect(this.buses.bgm)
-      const track = {media,player,node,gain}
+      node.connect(gain).connect(endGain).connect(this.buses.bgm)
+      const track:Track = {media,player,node,gain,endGain}
+      track.endFade=new MediaEndFade(this.ctx,player,endGain.gain,()=>this.bgm===track ? track.media : null)
       player.onended = () => { if (this.bgm === track) this.finishBgm() }
       return new Promise<Track>((accept,reject) => {
         const cleanup = () => {
@@ -141,6 +152,8 @@ export class Mixer {
     track.player.load()
     track.node.disconnect()
     track.gain.disconnect()
+    track.endFade?.dispose()
+    track.endGain.disconnect()
   }
   private finishBgm() {
     clearTimeout(this.stopTimer)
@@ -178,7 +191,8 @@ export class Mixer {
       track.gain.gain.cancelScheduledValues(this.ctx.currentTime)
       track.gain.gain.setValueAtTime(media.fade_in_ms ? 0 : media.volume/100,this.ctx.currentTime)
       if (media.fade_in_ms) rampGain(track.gain.gain,this.ctx.currentTime,media.volume/100,media.fade_in_ms,media.fade_in_curve ?? 'linear',0)
-      try { await track.player.play() }
+      track.endFade?.sync(true)
+      try { await track.player.play();track.endFade?.sync(true) }
       catch (error) {
         if (this.bgm === track && request === this.bgmRequest && gen === this.generation) {
           this.finishBgm()
@@ -195,21 +209,40 @@ export class Mixer {
   private start(media:Media, buffer:AudioBuffer, offset:number, fadeIn = media.fade_in_ms) {
     const source = this.ctx.createBufferSource()
     const gain = this.ctx.createGain()
+    const endGain = this.ctx.createGain()
     gain.gain.value = 0
     source.buffer = buffer
     source.loop = media.loop_enabled
-    source.connect(gain).connect(this.buses[media.media_type as Bus])
-    const voice:Voice = {media,buffer,source,gain,offset,started:this.ctx.currentTime,stopping:false}
+    source.connect(gain).connect(endGain).connect(this.buses[media.media_type as Bus])
+    const voice:Voice = {media,buffer,source,gain,endGain,offset,started:this.ctx.currentTime,stopping:false}
     this.voices.add(voice)
     source.onended = () => {
       this.voices.delete(voice)
       source.disconnect()
       gain.disconnect()
+      endGain.disconnect()
       this.updateDuck()
     }
     this.updateDuck()
     rampGain(gain.gain,this.ctx.currentTime,media.volume/100,fadeIn,media.fade_in_curve ?? 'linear')
-    source.start(0,offset)
+    scheduleEndFade(endGain.gain,voice.started,offset,buffer.duration,media.loop_enabled ? null : media)
+    source.start(voice.started,offset)
+  }
+  updateMediaSettings(media:readonly Media[]) {
+    const updated=(current:Media)=>{
+      const next=media.find(item=>item.id===current.id)
+      return next ? {...current,fade_out_ms:next.fade_out_ms,fade_out_curve:next.fade_out_curve} : current
+    }
+    if(this.bgm) { this.bgm.media=updated(this.bgm.media);this.bgm.endFade?.sync() }
+    for(const voice of this.voices) {
+      const next=updated(voice.media)
+      if(!voice.stopping && (next.fade_out_ms!==voice.media.fade_out_ms || next.fade_out_curve!==voice.media.fade_out_curve)) {
+        voice.media=next
+        scheduleEndFade(voice.endGain.gain,this.ctx.currentTime,voice.offset+this.ctx.currentTime-voice.started,voice.buffer.duration,voice.source.loop ? null : next)
+      }
+    }
+    this.videoEndFade?.sync()
+    this.updateDuck()
   }
   private end(voice:Voice, ms:number, curve:FadeCurve='smooth') {
     if (voice.stopping && ms > 10) return
@@ -270,7 +303,10 @@ export class Mixer {
     }
   }
   seekBgm(seconds:number) {
-    if (this.bgm && Number.isFinite(seconds)) this.bgm.player.currentTime = Math.max(0,Math.min(seconds,this.duration))
+    if (this.bgm && Number.isFinite(seconds)) {
+      this.bgm.player.currentTime = Math.max(0,Math.min(seconds,this.duration))
+      this.updateDuck()
+    }
   }
   get duration() { return this.bgm?.player.duration ?? 0 }
   get position() { return this.bgm?.player.currentTime ?? 0 }
