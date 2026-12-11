@@ -1,4 +1,5 @@
 import { defaults, type Media, type Settings } from './model'
+import { fadeGain, holdGain, type FadeCurve } from './fade'
 type Bus = 'bgm' | 'entrance' | 'effect' | 'video'
 type Voice = { media:Media; buffer:AudioBuffer; source:AudioBufferSourceNode; gain:GainNode; started:number; offset:number; stopping:boolean }
 type Track = {media:Media; player:HTMLAudioElement; node:MediaElementAudioSourceNode; gain:GainNode}
@@ -17,6 +18,8 @@ export class Mixer {
   private bgm: Track | null = null
   private tracks = new Map<string,Promise<Track>>()
   private stopTimer?: number
+  private bgmFading = false
+  private videoFadeUntil = 0
   private video: Media | null = null
   private ducked = false
   private config = defaults
@@ -34,8 +37,7 @@ export class Mixer {
   }
   private ramp(param: AudioParam, value: number, ms: number) {
     const now = this.ctx.currentTime
-    if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(now)
-    else { param.cancelScheduledValues(now); param.setValueAtTime(param.value,now) }
+    holdGain(param,now)
     param.linearRampToValueAtTime(value, now + Math.max(ms, 5)/1000)
   }
   levels(values: Record<Bus | 'master',number>) {
@@ -44,6 +46,8 @@ export class Mixer {
   }
   settings(config:Settings) { this.config = config; this.updateDuck(true) }
   private updateDuck(force = false) {
+    // Releasing ducking while BGM is fading would make it swell back up.
+    if (this.bgmFading) return
     const active = this.config.duck && (!!this.video?.ducking_enabled ||
       Array.from(this.voices).some(v => v.media.media_type !== 'bgm' && v.media.ducking_enabled))
     if (!force && active === this.ducked) return
@@ -59,11 +63,15 @@ export class Mixer {
     this.video = media
     if (media) {
       this.ramp(this.videoGain.gain,media.volume/100,media.fade_in_ms)
-      if (restore) this.ramp(this.videoGate.gain,1,10)
+      if (restore) { this.videoFadeUntil = 0; this.ramp(this.videoGate.gain,1,10) }
     }
     this.updateDuck()
   }
-  muteVideo(ms=10) { this.ramp(this.videoGate.gain,0,ms); this.videoPlaying(null) }
+  muteVideo(ms=10, curve:FadeCurve='smooth') {
+    if (ms > 10 && this.videoFadeUntil > this.ctx.currentTime) return
+    this.videoFadeUntil = fadeGain(this.videoGate.gain,this.ctx.currentTime,ms,curve)
+    this.videoPlaying(null)
+  }
   preload(media:Media, resolve:string | (()=>Promise<string>)) {
     const cached = this.buffers.get(media.storage_path)
     if (cached) return cached
@@ -92,7 +100,7 @@ export class Mixer {
       gain.gain.value = 0
       node.connect(gain).connect(this.buses.bgm)
       const track = {media,player,node,gain}
-      player.onended = () => { if (this.bgm === track) this.bgm = null }
+      player.onended = () => { if (this.bgm === track) this.finishBgm() }
       return new Promise<Track>((accept,reject) => {
         const cleanup = () => {
           clearTimeout(timer)
@@ -134,6 +142,8 @@ export class Mixer {
     clearTimeout(this.stopTimer)
     this.bgm?.player.pause()
     this.bgm = null
+    this.bgmFading = false
+    this.updateDuck()
   }
   isActive(id:string) {
     return this.pending.has(id) || this.bgm?.media.id===id ||
@@ -197,31 +207,38 @@ export class Mixer {
     this.ramp(gain.gain,media.volume/100,fadeIn)
     source.start(0,offset)
   }
-  private end(voice:Voice, ms:number) {
+  private end(voice:Voice, ms:number, curve:FadeCurve='smooth') {
     if (voice.stopping && ms > 10) return
     voice.stopping = true
-    this.ramp(voice.gain.gain,0,ms)
-    voice.source.stop(this.ctx.currentTime + Math.max(5,ms)/1000)
+    const end = fadeGain(voice.gain.gain,this.ctx.currentTime,ms,curve)
+    voice.source.stop(end)
   }
   stopMedia(id:string) {
     this.pending.delete(id)
     if (this.bgm?.media.id===id) this.finishBgm()
     for (const voice of this.voices) if (voice.media.id===id) this.end(voice,0)
   }
-  stop(ms?:number) {
+  stop(ms?:number, curve:FadeCurve='smooth') {
     this.pending.clear()
     this.generation++
     const track = this.bgm
     if (track) {
       const fade = ms ?? track.media.fade_out_ms
-      clearTimeout(this.stopTimer)
       if (!fade || track.player.paused) this.finishBgm()
-      else {
-        this.ramp(track.gain.gain,0,fade)
-        this.stopTimer = window.setTimeout(()=>this.finishBgm(),fade)
+      else if (!this.bgmFading) {
+        this.bgmFading = true
+        holdGain(this.duck.gain,this.ctx.currentTime)
+        const end = fadeGain(track.gain.gain,this.ctx.currentTime,fade,curve)
+        const finish = () => {
+          if (this.bgm !== track || !this.bgmFading) return
+          const remaining = (end-this.ctx.currentTime)*1000
+          if (remaining > 0) this.stopTimer = window.setTimeout(finish,Math.max(20,remaining))
+          else this.finishBgm()
+        }
+        this.stopTimer = window.setTimeout(finish,Math.max(5,fade))
       }
     }
-    for (const voice of this.voices) this.end(voice,ms ?? voice.media.fade_out_ms)
+    for (const voice of this.voices) this.end(voice,ms ?? voice.media.fade_out_ms,curve)
   }
   toggleBgm() {
     this.bgmRequest++
@@ -229,6 +246,9 @@ export class Mixer {
     if (!track) return
     if (!track.player.paused) track.player.pause()
     else {
+      clearTimeout(this.stopTimer)
+      this.bgmFading = false
+      this.updateDuck()
       this.ramp(track.gain.gain,track.media.volume/100,track.media.fade_in_ms)
       return track.player.play()
     }

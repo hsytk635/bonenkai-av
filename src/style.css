@@ -101,6 +101,13 @@ button.transport-toggle{min-width:5.5rem;min-height:44px;white-space:nowrap}
 
 .mixer.panel{padding:8px 12px;display:grid;gap:6px}
 .mixerHead h2{font-size:.95rem}
+.fade-settings{font-size:.8rem;min-width:0}
+.fade-settings summary{cursor:pointer;min-height:28px;display:list-item;padding:3px 0}
+.fade-fields{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:6px 0}
+.fade-fields label{min-width:0;max-width:100%}
+.fade-fields input{width:8rem}
+.fade-fields select{max-width:100%}
+.fade-settings p{max-width:70rem;overflow-wrap:anywhere}
 .mixer button{min-height:34px;padding:.3rem .6rem}
 .mixer .now-playing{display:grid;grid-template-columns:minmax(140px,1fr) minmax(0,3fr);align-items:center;gap:12px;min-width:0}
 .mixer .now-playing strong{font-size:.9rem;overflow-wrap:anywhere}

@@ -1,5 +1,6 @@
 import { isVisual, message, theme, type Media } from './model'
 import { Mixer } from './mixer'
+import type { FadeCurve } from './fade'
 
 export class Output {
   win: Window | null = null
@@ -202,7 +203,7 @@ export class Output {
   seek(position:number) {
     if (this.connected && this.media?.media_type === 'video' && Number.isFinite(this.video.duration)) this.video.currentTime = position
   }
-  mute(ms = 10) { this.sound = false; this.mixer.muteVideo(ms) }
+  mute(ms = 10, curve:FadeCurve='smooth') { this.sound = false; this.mixer.muteVideo(ms,curve) }
   draw(canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d')
     if (!ctx) return

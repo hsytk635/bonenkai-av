@@ -5,6 +5,7 @@ import { Administration, Editor, Reorder, removeMedia, roles } from './admin'
 import { Assets, db, inviteSetup, loadLibrary, installSchedule, saveScheduleCategory, loadPublicLibrary, probe, profile, signed, sharedLinkCode, openSharedSession, forgetSharedLink } from './data'
 import { demoCategories, makeDemo } from './demo'
 import { Mixer } from './mixer'
+import { fadeMilliseconds, type FadeCurve } from './fade'
 import { Output } from './output'
 import { orderCue, useCueDrag, type CueDrop } from './cue-drag'
 import { accessCode } from './access-link'
@@ -197,6 +198,9 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const [frozen,setFrozen]=useState<Library|null>(null)
   const shown=frozen ?? library
   const [levels,setLevels]=useState(levelsDefault)
+  const [fadeSeconds,setFadeSeconds]=useState('5.0')
+  const [fadeCurve,setFadeCurve]=useState<FadeCurve>('smooth')
+  const fadeMs=fadeMilliseconds(fadeSeconds)
   const [duck,setDuck]=useState<boolean|null>(null)
   const [online,setOnline]=useState(navigator.onLine)
   const [status,setStatus]=useState('')
@@ -568,6 +572,15 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     </div>
     <footer className="mixer panel"><div className="mixerHead"><div><h2>オーディオミキサー</h2></div>
       <div className="row"><button onClick={()=>setDuck(!(duck??shown.settings.duck))}>ダッキング {(duck??shown.settings.duck)?'ON':'OFF'}</button></div></div>
+      <details className="fade-settings"><summary>フェード設定 · {fadeMs===undefined?'時間を確認':`${fadeMs/1000}秒`} · {fadeCurve==='smooth'?'なめらか':'一定の割合'}</summary>
+        <div className="fade-fields">
+          <label>フェード時間（秒）<input type="number" min="0.1" max="30" step="0.1" inputMode="decimal" value={fadeSeconds} aria-invalid={fadeMs===undefined} aria-describedby="fade-help" onChange={e=>setFadeSeconds(e.target.value)}/></label>
+          <label>音量の下がり方<select value={fadeCurve} onChange={e=>setFadeCurve(e.target.value as FadeCurve)}><option value="smooth">なめらか（始めと終わりを緩やかに）</option><option value="linear">一定の割合（直線的に下げる）</option></select></label>
+          <button onClick={()=>{setFadeSeconds('5.0');setFadeCurve('smooth')}}>初期値に戻す</button>
+        </div>
+        <p id="fade-help">0.1〜30秒を0.1秒単位で指定。下の「フェードアウト」で全音声（動画音声を含む）に適用します。映像は続きます。設定はこの画面を開いている間のみ有効です。</p>
+        {fadeMs===undefined && <p role="alert">時間を0.1〜30秒の範囲で、小数第1位まで入力してください。</p>}
+      </details>
       <section className="now-playing" aria-label="BGMプレーヤー">
         <strong>{mixer?.current?.title ?? 'BGM 停止中'}</strong>
         <PlaybackTimeline key={mixer?.current?.id} label="BGMの再生位置" kind="BGM"
@@ -577,7 +590,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
       </section>
       <div className="mixer-controls">
       <div className="levels">{(Object.keys(levels) as (keyof typeof levels)[]).map(k=><label key={k}><span>{levelLabels[k]} <b>{levels[k]}%</b></span><input type="range" min={0} max={100} value={levels[k]} onChange={e=>setLevels({...levels,[k]:+e.target.value})}/></label>)}</div>
-      <div className="row stops"><button onClick={()=>{mixer?.stop();output?.mute(output.media?.fade_out_ms ?? 500)}}>フェードアウト</button><button className="danger" onClick={()=>{mixer?.stop(0);output?.mute()}}>全音声停止</button><button className="danger" onClick={()=>output?.clear(false)}>映像停止</button><button className="danger solid" onClick={()=>{mixer?.stop(0);output?.clear(false)}}>全停止</button></div>
+      <div className="row stops"><button disabled={fadeMs===undefined} onClick={()=>{if(fadeMs!==undefined){mixer?.stop(fadeMs,fadeCurve);output?.mute(fadeMs,fadeCurve)}}}>フェードアウト</button><button className="danger" onClick={()=>{mixer?.stop(0);output?.mute()}}>全音声停止</button><button className="danger" onClick={()=>output?.clear(false)}>映像停止</button><button className="danger solid" onClick={()=>{mixer?.stop(0);output?.clear(false)}}>全停止</button></div>
       </div>
     </footer>
     {(canEdit || canRegister) && edit!==undefined && <Editor item={edit} registration={edit?undefined:registration}
