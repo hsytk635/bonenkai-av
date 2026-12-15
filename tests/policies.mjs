@@ -69,6 +69,30 @@ try {
     await assert.rejects(db.query(`update public.media set ${field}=${field} where id=$1`,[item]),{code:'42501'})
   }
   await db.query("insert into public.media(id,title,media_type,storage_path,file_name,mime_type,file_size,checksum,sort_order) values ($1,'Video','video',$2,'Video.mp4','video/mp4',1024,repeat('b',64),1)",[second,editor+'/'+second+'/original.mp4'])
+  const originalDir=editor+'/'+second
+  const nextDir=admin+'/00000000-0000-4000-8000-000000000006'
+  await db.query("update public.media set thumbnail_path=$2 where id=$1",[second,originalDir+'/thumb.jpg'])
+  const changeVideo=()=>db.query('update public.media set storage_path=$2,thumbnail_path=$3 where id=$1 returning id,created_by,storage_path,thumbnail_path',[second,nextDir+'/original.mp4',nextDir+'/thumb.jpg'])
+  await assume('authenticated',admin)
+  await assert.rejects(changeVideo(),{code:'23514',constraint:'media_check1'})
+  await db.exec('reset role')
+  await db.exec(await readFile(new URL('../supabase/migrations/202612160001_media_thumbnail.sql',import.meta.url),'utf8'))
+  await assume('authenticated',admin)
+  await db.exec('begin')
+  for(const folder of [originalDir,nextDir]) {
+    await assume('authenticated',folder.split('/')[0])
+    for(const name of ['original.mp4','thumb.jpg']) await db.query("insert into storage.objects values ('av-media',$1)",[folder+'/'+name])
+  }
+  assert.deepEqual((await changeVideo()).rows,[{id:second,created_by:editor,storage_path:nextDir+'/original.mp4',thumbnail_path:nextDir+'/thumb.jpg'}])
+  assert.equal((await db.query("delete from storage.objects where name like $1 returning name",[nextDir+'/%'])).rows.length,0)
+  assert.equal((await db.query("delete from storage.objects where name like $1 returning name",[originalDir+'/%'])).rows.length,2)
+  await db.exec('rollback')
+  await assume('authenticated',editor)
+  await db.query('update public.media set storage_path=$2,thumbnail_path=$3 where id=$1',[second,dir+'/original.webm',dir+'/thumb.jpg'])
+  for(const path of [originalDir+'/thumb.jpg',nextDir+'/thumb.jpg',dir+'/wrong.jpg']) {
+    await assert.rejects(db.query('update public.media set thumbnail_path=$2 where id=$1',[second,path]),{code:'23514',constraint:'media_thumbnail_matches_original'})
+  }
+  await db.query('update public.media set thumbnail_path=null where id=$1',[second])
   await assert.rejects(db.query('select public.reorder_media($1::uuid[],$2::uuid[])',[[item,second],[item,item]]),{code:'22023'})
   await db.query('select public.reorder_media($1::uuid[],$2::uuid[])',[[item,second],[second,item]])
   assert.deepEqual((await db.query('select id from public.media order by sort_order')).rows.map(x=>x.id),[second,item])
