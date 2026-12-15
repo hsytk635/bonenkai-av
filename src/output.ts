@@ -63,7 +63,7 @@ export class Output {
     doc.addEventListener('fullscreenchange',updateFullscreen)
     this.detachFullscreen=()=>doc.removeEventListener('fullscreenchange',updateFullscreen)
     full.onclick = () => {
-      void this.frame!.requestFullscreen().then(()=>{updateFullscreen();this.error='';this.changed()}).catch(() => { updateFullscreen(); this.error = '全画面にできません。映像出力画面で「全画面にする」をもう一度押してください'; this.changed() })
+      this.fullscreen()
     }
     this.video = doc.createElement('video')
     this.video.playsInline = true
@@ -100,6 +100,7 @@ export class Output {
     this.video.onended = () => {
       if (!this.media || !this.video.ended) return
       this.mixer.videoPlaying(null)
+      this.exitInlineFullscreen()
       if (this.media.end_action === 'hold') { this.status = '再生終了'; this.changed() }
       else if (this.media.end_action === 'black') this.clear(false)
       else void this.showStandby()
@@ -108,6 +109,19 @@ export class Output {
     this.status = this.inline ? '画面内で出力' : '接続済み'
     this.error = ''
     this.changed()
+  }
+  private fullscreen() {
+    const frame=this.frame
+    if (!frame || frame.ownerDocument.fullscreenElement===frame) return
+    void frame.requestFullscreen().then(()=>{if(this.frame===frame){this.error='';this.changed()}}).catch(()=>{
+      if (this.frame !== frame) return
+      this.error='自動で全画面にできませんでした。映像側の「全画面にする」を押してください'
+      this.changed()
+    })
+  }
+  exitInlineFullscreen() {
+    const doc=this.inline?.ownerDocument
+    if (doc?.fullscreenElement===this.frame && doc?.fullscreenElement) void doc.exitFullscreen().catch(()=>{})
   }
   private disconnect() {
     this.request++
@@ -146,7 +160,7 @@ export class Output {
     this.status = '停止中'
     this.changed()
   }
-  private fail(reason:string) { this.clear(false); this.error = reason; this.status = 'エラー'; this.changed() }
+  private fail(reason:string) { this.exitInlineFullscreen(); this.clear(false); this.error = reason; this.status = 'エラー'; this.changed() }
   private arm() {
     window.clearTimeout(this.timeout)
     this.timeout = window.setTimeout(() => this.fail('映像の応答がありません。読み込みや投影接続を確認してください'), 20000)
@@ -156,12 +170,13 @@ export class Output {
     const media = this.standby()
     if (media && this.connected) await this.play({...media,loop_enabled:true},true)
   }
-  async play(media:Media, silent=false) {
+  async play(media:Media, silent=false, fullscreen=false) {
     if (!this.connected) throw new Error('映像出力画面を開いてください')
     if (!isVisual(media)) return
     this.clear(false)
     this.media = media
     this.status = '読み込み中'
+    if (fullscreen) this.fullscreen()
     const request = this.request
     this.arm()
     this.changed()

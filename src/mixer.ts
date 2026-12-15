@@ -162,8 +162,9 @@ export class Mixer {
     this.bgmFading = false
     this.updateDuck()
   }
+  isPending(id:string) { return this.pending.has(id) }
   isActive(id:string) {
-    return this.pending.has(id) || this.bgm?.media.id===id ||
+    return this.bgm?.media.id===id ||
       Array.from(this.voices).some(voice=>voice.media.id===id && !voice.stopping)
   }
   async play(media:Media, resolve:() => Promise<string>, staged=false) {
@@ -180,7 +181,8 @@ export class Mixer {
     const activation = this.ctx.state==='running' ? Promise.resolve() : this.ctx.resume()
     void activation.catch(()=>{})
     if (request) {
-      const track = await this.prepareBgm(media,resolve,staged)
+      const load=()=>this.prepareBgm(media,resolve,staged)
+      const track = await load().catch(error=>{if (!current()) throw error; return load()})
       await activation
       if (!current() || gen !== this.generation || request !== this.bgmRequest) return
       this.finishBgm()
@@ -201,7 +203,8 @@ export class Mixer {
       }
       return
     }
-    const buffer = await (this.buffers.get(media.storage_path) ?? this.preload(media,resolve))
+    const load=()=>this.preload(media,resolve)
+    const buffer = await load().catch(error=>{if (!current()) throw error; return load()})
     await activation
     if (!current() || gen !== this.generation || this.voices.size >= 32) return
     this.start(media,buffer,0)

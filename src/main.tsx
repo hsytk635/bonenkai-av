@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Administration, Editor, Reorder, removeMedia, roles } from './admin'
-import { Assets, db, inviteSetup, loadLibrary, installSchedule, saveScheduleCategory, loadPublicLibrary, probe, profile, signed, sharedLinkCode, openSharedSession, forgetSharedLink } from './data'
+import { Assets, db, inviteSetup, loadLibrary, installSchedule, saveScheduleCategory, loadPublicLibrary, profile, signed, sharedLinkCode, openSharedSession, forgetSharedLink } from './data'
 import { demoCategories, makeDemo } from './demo'
 import { Mixer } from './mixer'
 import { fadeMilliseconds, type FadeCurve } from './fade'
@@ -195,8 +195,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const assets=useMemo(()=>new Assets(),[])
   const [library,setLibrary]=useState<Library>(()=>demo?{...empty,categories:demoCategories,media:makeDemo(assets.local)}:publicCatalog ?? empty)
   const scheduleAttempted=useRef(false)
-  const [frozen,setFrozen]=useState<Library|null>(null)
-  const shown=frozen ?? library
+  const shown=library
   const [levels,setLevels]=useState(levelsDefault)
   const [fadeSeconds,setFadeSeconds]=useState('5.0')
   const [fadeCurve,setFadeCurve]=useState<FadeCurve>('smooth')
@@ -204,12 +203,9 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const fadeMs=fadeMilliseconds(fadeSeconds)
   const [duck,setDuck]=useState<boolean|null>(null)
   const [online,setOnline]=useState(navigator.onLine)
-  const [status,setStatus]=useState('')
   const [error,setError]=useState('')
   const [readiness,setReadiness]=useState<Record<string,'読み込み中'|'準備完了'|'読み込み失敗'>>({})
   const [retry,setRetry]=useState(0)
-  const [ready,setReady]=useState(false)
-  const [prepare,setPrepare]=useState(false)
   const [tab,setTab]=useState<Kind|'all'>('all')
   const [reorder,setReorder]=useState(false)
   const [moving,setMoving]=useState<Media|null>(null)
@@ -224,16 +220,14 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const [edit,setEdit]=useState<Media|null|undefined>(undefined)
   const [admin,setAdmin]=useState(false)
   const [preview,setPreview]=useState<{media:Media;url:string}|null>(null)
-  const [checked,setChecked]=useState(false)
-  const [backup,setBackup]=useState(false)
   const [clock,setClock]=useState(0)
   const inlineOutput=useRef<HTMLDivElement>(null)
   const canvas=useRef<HTMLCanvasElement>(null)
   const engine=useRef<{mixer:Mixer;output:Output}|null>(null)
   const latest=useRef(shown)
   latest.current=shown
-  const canRegister=demo && !frozen && !prepare
-  const canEdit=!!db && !demo && actor.role!=='viewer' && !frozen && !prepare
+  const canRegister=demo
+  const canEdit=!!db && !demo && actor.role!=='viewer'
   const refresh=useCallback(async()=>{
     if(!db || demo)return
     try {
@@ -287,7 +281,6 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   }
   const audioPaths=JSON.stringify(shown.media.filter(m=>!isVisual(m)).map(m=>[m.storage_path,m.media_type].join(':')).sort())
   useEffect(()=>{
-    if (frozen || prepare) return
     let cancelled=false
     const tracks=latest.current.media.filter(m=>!isVisual(m))
     if (!tracks.length) {setReadiness({});return}
@@ -320,7 +313,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     }
     void warm()
     return ()=>{cancelled=true}
-  },[assets,audioPaths,retry,frozen,prepare])
+  },[assets,audioPaths,retry])
   async function run(action:()=>unknown) {
     setError('')
     try {await action()} catch(e){setError(message(e))}
@@ -339,8 +332,9 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   function play(media:Media) {
     void run(async()=>{
       const {mixer,output}=getEngine()
+      if (mixer.isPending(media.id)) return
       if (cueActive(media)) {
-        if (isVisual(media)) output.clear(false)
+        if (isVisual(media)) { output.clear(false); output.exitInlineFullscreen() }
         else mixer.stopMedia(media.id)
         setClock(v=>v+1)
         return
@@ -348,11 +342,11 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
       if(isVisual(media)) {
         if (!output.connected && inlineOutput.current) output.openInline(inlineOutput.current)
         void mixer.ctx.resume().catch(e=>setError(message(e)))
-        await output.play(media)
+        await output.play(media,false,media.media_type==='video')
       }
       else {
         try {
-          const playback=mixer.play(media,()=>assets.resolve(media),!!frozen)
+          const playback=mixer.play(media,()=>assets.resolve(media))
           setClock(v=>v+1)
           await playback
           setReadiness(values=>({...values,[media.storage_path]:'準備完了'}))
@@ -466,27 +460,6 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
     setScheduleError('')
     setScheduleEdit(category)
   }
-  async function stage() {
-    const {mixer}=getEngine()
-    if(edit!==undefined || admin || preview || reorder || moving || scheduleEdit!==undefined || moveBusy.current || cueDrag.source)throw new Error('編集やプレビューを閉じてから準備してください')
-    if(!shown.media.length)throw new Error('ライブラリに素材を登録してください')
-    setPrepare(true);setReady(false);setStatus('事前読み込みを開始…')
-    try {
-      await assets.prepare(shown.media,(m,u)=>{
-        if (isVisual(m)) return probe(u,m.media_type)
-        if (m.media_type==='bgm') return mixer.prepareBgm(m,()=>Promise.resolve(u),true)
-        return mixer.preload(m,()=>Promise.resolve(u))
-      },
-        (n,total)=>setStatus('事前読み込み '+n+' / '+total))
-      setReady(true);setFrozen(shown);setStatus('本番モード · '+shown.media.length+' 件を準備済み')
-    } catch (e) {mixer.clearStaged();setStatus('事前読み込みに失敗');throw e}
-    finally {setPrepare(false)}
-  }
-  async function endShow() {
-    mixer?.stop(0);output?.clear(true);mixer?.clearStaged()
-    await assets.clear();setReady(false);setFrozen(null);setStatus('')
-    void refresh()
-  }
   const categories=db && !demo && !shown.categories.length ? demoCategories : shown.categories
   const rows=shown.media.filter(m=>tab==='all' || m.media_type===tab)
   const renderCue=(m:Media)=>{
@@ -499,7 +472,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const audio=mixer?.ctx.state==='running'
   return <main className="console" data-tick={clock%2}>
     <header className="top"><div><span className="eyebrow">広島東支部 南③地区会　/　2026.12.17</span><h1>忘年会 AVコントローラー</h1></div>
-      <div className="header-actions"><span className="user">{actor.display_name} · {roles[actor.role]}</span>{canEdit && <button onClick={()=>setAdmin(true)}>共有設定</button>}{onSignOut && <button disabled={!!frozen || prepare} onClick={()=>void run(onSignOut)}>ログアウト</button>}</div></header>
+      <div className="header-actions"><span className="user">{actor.display_name} · {roles[actor.role]}</span>{canEdit && <button onClick={()=>setAdmin(true)}>共有設定</button>}{onSignOut && <button onClick={()=>void run(onSignOut)}>ログアウト</button>}</div></header>
     {demo && <p className="demo">動作確認モード · 進行・素材は仮データです。共有機能は Supabase 設定後に利用できます</p>}
     <div className="statusbar"><span className={audio?'ok':''}>● 音声 {audio?'有効':'未有効'}</span><span className={output?.connected?'ok':''}>● 映像 {signal}</span><span className={online?'ok':'warn'}>● {online?'オンライン':'オフライン'}</span><button onClick={()=>void run(activate)}>音声を有効化</button><button onClick={()=>void run(()=>getEngine().output.open())}>映像出力画面を開く</button></div>
     {(error || output?.error) && <div className="alert" role="alert">{error || output?.error}</div>}
@@ -532,8 +505,8 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
             {lane.map(m=>{
           const active=cueActive(m)
           return <article data-cue-id={m.id} className={'cue'+(active?' active':'')+(cueDrag.source?.id===m.id?' cue-dragging':'')+(dropTarget && cueDrag.target?.before===m.id?' cue-drop-before':'')} key={m.id} style={{'--cue':m.color} as CSSProperties}>
-            <button disabled={!isVisual(m) && !frozen && readiness[m.storage_path]==='読み込み中'} className="cuePlay" aria-label={m.title+'を本番出力'} aria-pressed={active} title={active?'停止':'先頭から再生'} onClick={()=>play(m)}><span className="playIcon" aria-hidden>{active?'■':'▶'}</span><span className="cueText"><strong>{m.title}</strong></span></button>
-            <div className="cueActions">{!isVisual(m) && <span>{frozen?'準備完了':readiness[m.storage_path] ?? '未準備'}</span>}{active && <span className="ok">{m.media_type==='bgm' && mixer?.isPaused?'一時停止':isVisual(m)?signal:'再生中'}</span>}
+            <button className="cuePlay" aria-label={m.title+'を本番出力'} aria-pressed={active} title={active?'停止':'先頭から再生'} onClick={()=>play(m)}><span className="playIcon" aria-hidden>{active?'■':'▶'}</span><span className="cueText"><strong>{m.title}</strong></span></button>
+            <div className="cueActions">{!isVisual(m) && <span>{readiness[m.storage_path] ?? '未準備'}</span>}{active && <span className="ok">{m.media_type==='bgm' && mixer?.isPaused?'一時停止':isVisual(m)?signal:'再生中'}</span>}
               {(canEdit || canRegister) && <button type="button" className="cue-move-handle" disabled={savingMove} aria-label={m.title+'をドラッグして移動'} title="ドラッグして移動（↑↓キーで順番変更）" {...cueDrag.handle(m)} onKeyDown={e=>{
                 const step=e.key==='ArrowUp'?-1:e.key==='ArrowDown'?1:0
                 if(!step)return
@@ -562,30 +535,28 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
           {video && <PlaybackTimeline key={output?.media?.id} label="動画の再生位置" kind="動画" paused={video.paused} toggle={()=>void output?.transport('toggle')} position={video.currentTime} duration={duration} seek={seconds=>{output?.seek(seconds);setClock(v=>v+1)}}/>}
           <div className="row"><button disabled={!output?.connected} onClick={()=>void run(()=>output?.showStandby())}>待機画面</button><button disabled={!output?.connected} onClick={()=>output?.clear(false)}>黒画面</button></div>
         </section>
-        <section className="panel prep"><div className="sectionHead"><h2>本番準備</h2><span className={frozen?'ok':'muted'}>{frozen?'本番モード':'準備モード'}</span></div>
-          <ul><li>{audio?'✓':'○'} 音声を有効化</li><li>{output?.connected?'✓':'○'} 投影ウィンドウを接続</li><li>{ready?'✓':'○'} 素材読み込み{ready?'済み':'未実施'}</li><li>{online?'✓':'○'} インターネット接続</li></ul>
-          <label className="inline"><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/>必要な素材を確認</label>
-          <label className="inline"><input type="checkbox" checked={backup} onChange={e=>setBackup(e.target.checked)}/>予備素材・機材を準備</label>
-          <button className={frozen?'':'primary'} disabled={prepare} onClick={()=>void run(frozen?endShow:stage)}>{frozen?'本番モードを終了':prepare?'準備中…':'事前読み込み・本番モード開始'}</button>
-          {!frozen && <p role="status">音声準備 {shown.media.filter(m=>!isVisual(m) && readiness[m.storage_path]==='準備完了').length} / {shown.media.filter(m=>!isVisual(m)).length}</p>}
-          {!frozen && Object.values(readiness).includes('読み込み失敗') && <button onClick={()=>setRetry(n=>n+1)}>音声の読み込みを再試行</button>}
-          {status && <p role="status">{status}</p>}
-        </section>
+
+        <details className="panel"><summary>音量・停止操作</summary>
+          <button onClick={()=>setDuck(!(duck??shown.settings.duck))}>ダッキング {(duck??shown.settings.duck)?'ON':'OFF'}</button>
+          <div className="levels">{(Object.keys(levels) as (keyof typeof levels)[]).map(k=><label key={k}>{levelLabels[k]} {levels[k]}%<input type="range" min={0} max={100} value={levels[k]} onChange={e=>setLevels({...levels,[k]:+e.target.value})}/></label>)}</div>
+
+          <details className="fade-settings"><summary>フェード設定 · {fadeMode==='media'?'曲ごとの設定':`${fadeMs===undefined?'時間を確認':`${fadeMs/1000}秒`} · ${fadeCurve==='smooth'?'なめらか':'一定の割合'}`}</summary>
+            <div className="fade-fields">
+              <label>フェード設定の使い分け<select value={fadeMode} onChange={e=>setFadeMode(e.target.value as 'all'|'media')}><option value="all">一括設定を使う</option><option value="media">曲ごとの設定を使う</option></select></label>
+              <label>フェード時間（秒）<input disabled={fadeMode==='media'} type="number" min="0.1" max="30" step="0.1" inputMode="decimal" value={fadeSeconds} aria-invalid={fadeMode==='all' && fadeMs===undefined} aria-describedby="fade-help" onChange={e=>setFadeSeconds(e.target.value)}/></label>
+              <label>音量の下がり方<select disabled={fadeMode==='media'} value={fadeCurve} onChange={e=>setFadeCurve(e.target.value as FadeCurve)}><option value="smooth">なめらか（始めと終わりを緩やかに）</option><option value="linear">一定の割合（直線的に下げる）</option></select></label>
+              <button onClick={()=>{setFadeSeconds('5.0');setFadeCurve('smooth');setFadeMode('media')}}>初期値に戻す</button>
+            </div>
+            <p id="fade-help">一括設定は0.1〜30秒を0.1秒単位で指定。「曲ごとの設定」は登録・編集で保存した値を使います。下の「フェードアウト」は動画音声を含む全音声が対象です。映像は続きます。初期値は「曲ごとの設定」です。再読み込みでも曲ごとの設定に戻ります。</p>
+            {fadeMode==='all' && <p role="status">一括設定を使用中：下の「フェードアウト」は曲に保存した設定より、ここで指定した時間・変化を優先します。</p>}
+            {fadeMode==='all' && fadeMs===undefined && <p role="alert">時間を0.1〜30秒の範囲で、小数第1位まで入力してください。</p>}
+          </details>
+          <div className="row stops"><button disabled={fadeMode==='all' && fadeMs===undefined} onClick={()=>{if(fadeMode==='media'){const media=shown.media.find(m=>m.id===output?.media?.id) ?? output?.media;mixer?.stop(undefined,undefined,shown.media);output?.mute(media?.fade_out_ms ?? 5000,media?.fade_out_curve ?? 'smooth')}else if(fadeMs!==undefined){mixer?.stop(fadeMs,fadeCurve);output?.mute(fadeMs,fadeCurve)}}}>フェードアウト</button><button className="danger" onClick={()=>{mixer?.stop(0);output?.mute()}}>全音声停止</button><button className="danger" onClick={()=>{output?.clear(false);output?.exitInlineFullscreen()}}>映像停止</button><button className="danger solid" onClick={()=>{mixer?.stop(0);output?.clear(false);output?.exitInlineFullscreen()}}>全停止</button></div>
+          {Object.values(readiness).includes('読み込み失敗') && <button onClick={()=>setRetry(n=>n+1)}>音声の読み込みを再試行</button>}
+        </details>
       </aside>
     </div>
-    <footer className="mixer panel"><div className="mixerHead"><div><h2>オーディオミキサー</h2></div>
-      <div className="row"><button onClick={()=>setDuck(!(duck??shown.settings.duck))}>ダッキング {(duck??shown.settings.duck)?'ON':'OFF'}</button></div></div>
-      <details className="fade-settings"><summary>フェード設定 · {fadeMode==='media'?'曲ごとの設定':`${fadeMs===undefined?'時間を確認':`${fadeMs/1000}秒`} · ${fadeCurve==='smooth'?'なめらか':'一定の割合'}`}</summary>
-        <div className="fade-fields">
-          <label>フェード設定の使い分け<select value={fadeMode} onChange={e=>setFadeMode(e.target.value as 'all'|'media')}><option value="all">一括設定を使う</option><option value="media">曲ごとの設定を使う</option></select></label>
-          <label>フェード時間（秒）<input disabled={fadeMode==='media'} type="number" min="0.1" max="30" step="0.1" inputMode="decimal" value={fadeSeconds} aria-invalid={fadeMode==='all' && fadeMs===undefined} aria-describedby="fade-help" onChange={e=>setFadeSeconds(e.target.value)}/></label>
-          <label>音量の下がり方<select disabled={fadeMode==='media'} value={fadeCurve} onChange={e=>setFadeCurve(e.target.value as FadeCurve)}><option value="smooth">なめらか（始めと終わりを緩やかに）</option><option value="linear">一定の割合（直線的に下げる）</option></select></label>
-          <button onClick={()=>{setFadeSeconds('5.0');setFadeCurve('smooth');setFadeMode('media')}}>初期値に戻す</button>
-        </div>
-        <p id="fade-help">一括設定は0.1〜30秒を0.1秒単位で指定。「曲ごとの設定」は登録・編集で保存した値を使います。下の「フェードアウト」は動画音声を含む全音声が対象です。映像は続きます。初期値は「曲ごとの設定」です。再読み込みでも曲ごとの設定に戻ります。</p>
-        {fadeMode==='all' && <p role="status">一括設定を使用中：下の「フェードアウト」は曲に保存した設定より、ここで指定した時間・変化を優先します。</p>}
-        {fadeMode==='all' && fadeMs===undefined && <p role="alert">時間を0.1〜30秒の範囲で、小数第1位まで入力してください。</p>}
-      </details>
+    <footer className="mixer panel compact-mixer">
       <section className="now-playing" aria-label="BGMプレーヤー">
         <strong>{mixer?.current?.title ?? 'BGM 停止中'}</strong>
         <PlaybackTimeline key={mixer?.current?.id} label="BGMの再生位置" kind="BGM"
@@ -593,10 +564,6 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
           position={mixer?.position ?? 0} duration={mixer?.duration ?? 0}
           seek={seconds=>{mixer?.seekBgm(seconds);setClock(v=>v+1)}}/>
       </section>
-      <div className="mixer-controls">
-      <div className="levels">{(Object.keys(levels) as (keyof typeof levels)[]).map(k=><label key={k}><span>{levelLabels[k]} <b>{levels[k]}%</b></span><input type="range" min={0} max={100} value={levels[k]} onChange={e=>setLevels({...levels,[k]:+e.target.value})}/></label>)}</div>
-      <div className="row stops"><button disabled={fadeMode==='all' && fadeMs===undefined} onClick={()=>{if(fadeMode==='media'){const media=shown.media.find(m=>m.id===output?.media?.id) ?? output?.media;mixer?.stop(undefined,undefined,shown.media);output?.mute(media?.fade_out_ms ?? 5000,media?.fade_out_curve ?? 'smooth')}else if(fadeMs!==undefined){mixer?.stop(fadeMs,fadeCurve);output?.mute(fadeMs,fadeCurve)}}}>フェードアウト</button><button className="danger" onClick={()=>{mixer?.stop(0);output?.mute()}}>全音声停止</button><button className="danger" onClick={()=>output?.clear(false)}>映像停止</button><button className="danger solid" onClick={()=>{mixer?.stop(0);output?.clear(false)}}>全停止</button></div>
-      </div>
     </footer>
     {(canEdit || canRegister) && edit!==undefined && <Editor item={edit} registration={edit?undefined:registration}
       onLocal={demo ? (media,url)=>{

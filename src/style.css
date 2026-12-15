@@ -191,3 +191,7 @@ button.transport-toggle{min-width:5.5rem;min-height:44px;white-space:nowrap}
 .cue-lane.cue-drop-lane{outline:2px dashed #ffca50;outline-offset:3px;border-radius:6px}
 .cue-lane .cue.cue-drop-before{border-top:4px solid #ffca50}
 .cue-drop-end{padding:.4rem;border-top:3px solid #ffca50;color:#ffca50;font-size:.85rem}
+.compact-mixer{padding:5px 12px}
+.compact-mixer .now-playing{margin:0;border:0;padding:0;display:grid;grid-template-columns:minmax(90px,auto) minmax(0,1fr);gap:12px;align-items:end}
+.compact-mixer .playback-timeline{margin:0}
+@media(max-width:600px){.compact-mixer .now-playing{display:block}.compact-mixer .timeline-label{display:none}}
