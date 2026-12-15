@@ -279,7 +279,19 @@ async function checkPublicLibrary(browser) {
     await page.getByRole('button',{name:'＋ 映像を登録',exact:true}).click()
     await page.locator('input[type=file]').setInputFiles({name:'投影テスト.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=','base64')})
     await page.getByRole('button',{name:'保存',exact:true}).click()
-    await page.getByRole('button',{name:'投影テストを本番出力'}).waitFor()
+    const imageCue=page.getByRole('button',{name:'投影テストを本番出力'})
+    await imageCue.click()
+    await page.waitForFunction(()=>{
+      const image=document.fullscreenElement?.querySelector('img')
+      return image?.naturalWidth>0 && getComputedStyle(image).display!=='none'
+    })
+    await page.evaluate(()=>document.exitFullscreen())
+    await imageCue.click()
+    await page.evaluate(()=>window.scrollTo(0,document.querySelector('.workspace').offsetTop+200))
+    await page.waitForFunction(()=>{
+      const side=document.querySelector('.side')
+      return window.scrollY>200 && Math.abs(side.getBoundingClientRect().top-12)<2
+    })
     if (process.env.AV_TEST_VIDEO_FILE) {
       await page.getByRole('button',{name:'＋ 映像を登録',exact:true}).click()
       await page.locator('input[type=file]').setInputFiles(process.env.AV_TEST_VIDEO_FILE)

@@ -342,7 +342,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
       if(isVisual(media)) {
         if (!output.connected && inlineOutput.current) output.openInline(inlineOutput.current)
         void mixer.ctx.resume().catch(e=>setError(message(e)))
-        await output.play(media,false,media.media_type==='video')
+        await output.play(media,false,true)
       }
       else {
         try {

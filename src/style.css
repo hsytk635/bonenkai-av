@@ -54,6 +54,9 @@ label.inline{display:flex;align-items:center;gap:.5rem}
 .cueActions{display:flex;justify-content:flex-end;align-items:center;gap:.3rem;padding:0 .5rem .5rem;font-size:.8rem}
 .cueActions button{font-size:.8rem;padding:.25rem .45rem;min-height:30px}
 .side{display:grid;gap:12px}
+@media(min-width:801px){
+  .side{position:sticky;top:12px;max-height:calc(100dvh - 88px);overflow-y:auto}
+}
 .monitor canvas{width:100%;display:block;aspect-ratio:16/9;background:#030508;border-radius:7px;margin:.55rem 0}
 .monitor p,.monitor label,.monitor .row,.prep label,.prep button,.prep p{margin-top:.55rem}
 .prep ul{margin:.55rem 0;padding:0;list-style:none;color:var(--secondary);font-size:.875rem}
