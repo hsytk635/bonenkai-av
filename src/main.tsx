@@ -472,7 +472,7 @@ function Board({actor,demo=false,publicCatalog,onSignOut}:{actor:Profile;demo?:b
   const audio=mixer?.ctx.state==='running'
   return <main className="console" data-tick={clock%2}>
     <header className="top"><div><span className="eyebrow">広島東支部 南③地区会　/　2026.12.17</span><h1>忘年会 AVコントローラー</h1></div>
-      <div className="header-actions"><span className="user">{actor.display_name} · {roles[actor.role]}</span>{canEdit && <button onClick={()=>setAdmin(true)}>共有設定</button>}{onSignOut && <button onClick={()=>void run(onSignOut)}>ログアウト</button>}</div></header>
+      <div className="header-actions"><span className="user">{actor.display_name} · {roles[actor.role]}</span>{canEdit && <button disabled={library===empty} onClick={()=>setAdmin(true)}>共有設定</button>}{onSignOut && <button onClick={()=>void run(onSignOut)}>ログアウト</button>}</div></header>
     {demo && <p className="demo">動作確認モード · 進行・素材は仮データです。共有機能は Supabase 設定後に利用できます</p>}
     <div className="statusbar"><span className={audio?'ok':''}>● 音声 {audio?'有効':'未有効'}</span><span className={output?.connected?'ok':''}>● 映像 {signal}</span><span className={online?'ok':'warn'}>● {online?'オンライン':'オフライン'}</span><button onClick={()=>void run(activate)}>音声を有効化</button><button onClick={()=>void run(()=>getEngine().output.open())}>映像出力画面を開く</button></div>
     {(error || output?.error) && <div className="alert" role="alert">{error || output?.error}</div>}
