@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type Re
 import { bucket, db, fileFamily, inspect, probe, saveScheduleCategory, upload } from './data'
 import { categoryDisplay, isVisual, kinds, labels, message, type Category, type Media, type Profile, type Settings } from './model'
 import { mediaFadeMilliseconds, mediaFadeCurve } from './fade'
-const roles = {admin:'管理者',editor:'編集者',viewer:'閲覧者'}
+const roles = {admin:'実行委員',editor:'編集者',viewer:'閲覧者'}
 export {roles}
 const check = ({error}:{error:unknown}) => { if (error) throw error }
 export function Editor({item,categories,actor,nextOrder,done,cancel,registration,onLocal}:{item:Media | null; categories:Category[];actor:Profile;nextOrder:number;done:(warning?:string)=>void;cancel:()=>void;registration?:'audio'|'visual';onLocal?:(media:Media,url?:string)=>void}) {
@@ -125,7 +125,7 @@ export async function removeMedia(m:Media) {
   await removeUnusedFiles([m.storage_path,...(m.thumbnail_path?[m.thumbnail_path]:[])])
 }
 export function Administration({actor,settings,media,categories,refresh,close}:{actor:Profile;settings:Settings;media:Media[];categories:Category[];refresh:()=>void;close:()=>void}) {
-  const admin=actor.role==='admin'
+  const canManageMembers=actor.role==='admin'
   const [members,setMembers]=useState<Profile[]>([])
   const [status,setStatus]=useState('')
   const [busy,setBusy]=useState(false)
@@ -134,7 +134,7 @@ export function Administration({actor,settings,media,categories,refresh,close}:{
     const result=await db!.from('profiles').select('*').order('display_name')
     check(result);setMembers(result.data as Profile[])
   }
-  useEffect(()=>{if (admin) void getMembers().catch(e=>setStatus(message(e)))},[admin])
+  useEffect(()=>{if (canManageMembers) void getMembers().catch(e=>setStatus(message(e)))},[canManageMembers])
   async function run(job:()=>Promise<void>) {
     setBusy(true);setStatus('')
     try {await job();refresh();setStatus('設定を更新しました')}
@@ -144,8 +144,12 @@ export function Administration({actor,settings,media,categories,refresh,close}:{
   function values(e:FormEvent<HTMLFormElement>) {e.preventDefault();return new FormData(e.currentTarget)}
   return <dialog open className="panel dialog"><h2>共有設定</h2>
     <fieldset disabled={busy}>
-    {admin && <>
-      <form onSubmit={e=>{const f=values(e);void run(async()=>check(await db!.from('settings').upsert({setting_key:'show',setting_value:{duck:f.has('duck'),reduction:Number(f.get('reduction')),attack:Number(f.get('attack')),release:Number(f.get('release')),standby:f.get('standby')}})))}}>
+    {canManageMembers && <>
+      <form onSubmit={e=>{
+        const f=values(e)
+        const setting_value={duck:f.has('duck'),reduction:Number(f.get('reduction')),attack:Number(f.get('attack')),release:Number(f.get('release')),standby:String(f.get('standby') ?? '')}
+        void run(async()=>check(await db!.from('settings').upsert({setting_key:'show',setting_value},{onConflict:'setting_key'}).select('setting_key').single()))
+      }}>
         <h3>待機映像・ダッキング既定値</h3>
         <div className="fields">
           <label className="inline"><input name="duck" type="checkbox" defaultChecked={settings.duck}/>ダッキング有効</label>
